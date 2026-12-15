@@ -1,9 +1,19 @@
-# Context-size benchmark
+# Tool benchmark
 
-Compares how much text an agent receives when navigating a repository with
-manazashi queries versus text search and whole-file reads. Each task runs a
-fixed command sequence for both conditions and measures the stdout of every
-step. It does not run an agent, call an API, or measure time.
+Run fixed navigation tasks against the same repository snapshot. Each
+condition reports two metrics without invoking a model.
+
+- **Total Output Bytes** sums raw stdout bytes from every step (`wc -c`),
+  including spaces, JSON syntax, repeated results and trailing newlines.
+  Exclude stderr, arguments and the benchmark report.
+- **Tool Calls** counts one logical retrieval per `step`. A shell pipeline
+  implementing one lookup or numbered read counts once. Index preparation,
+  preflight, output validation and subprocesses internal to a tool are free.
+  Put independent lookups in separate steps, even when they could run together.
+
+Use Bash, Git, ripgrep, SQLite and a build of mzci supporting `impact --calls`.
+Run against a clean checkout with a matching index. Task files are sourced
+as shell code, so only use trusted files.
 
 ## Usage
 
@@ -19,29 +29,24 @@ bench/context/run.sh --steps --repo "$WORK/rails" --db "$WORK/rails.sqlite" \
   --mzci "$WORK/mzci" bench/context/rails-tasks.sh
 ```
 
-`--steps` adds a per-step table. The script exits non-zero if a condition
-does not surface its task's target path. `bench/context/test.sh` verifies the
-harness against a small fixture repository.
+`--steps` adds a per-call byte breakdown. Target is a correctness gate.
+A failed command, empty lookup, missing target or failed evidence check
+marks the condition NG and makes the run exit nonzero. Exclude NG rows
+from comparisons. Run `bench/context/test.sh` for fixture tests.
 
 ## Procedure rules
 
-- Characters are Unicode code points (`wc -m` under the first installed UTF-8
-  locale among `C.UTF-8`, `C.utf8`, `en_US.UTF-8`, and `en_US.utf8`; the script
-  fails if none counts `é` as one character). Bytes and lines are also
-  recorded. The ratio is with/without characters.
-- `mzci` runs with `--format json` and default limits, matching the manazashi
-  skill.
-- A whole-file read emulates an agent Read: the first 2,000 lines with
-  `cat -n` style line-number prefixes.
-- Both conditions search the same scope. When a search returns several files,
-  the without condition reads the file holding the intended hit, as an agent
-  choosing from the listing would; it does not read every hit.
-- The without condition always reads whole files, even where `rg -n` already
-  reports the line; it does not use a ranged read. The with condition reads a
-  bounded range with `show`.
-- Command lines are used for the target check but are not measured. A step
-  with empty output or an empty `mzci` JSON result (`[]`, `show` without
-  lines, or `refs` without definitions and candidates) fails the target check.
+- `with` uses mzci JSON queries except for the compact caller outline.
+  `without` uses ripgrep, file listings or reads numbered up to 2,000 lines.
+  `impact` uses one text query for the caller task.
+- The body tasks compare bounded show output with whole-file reads. Each
+  workflow can select the intended file from multiple hits. These costs
+  depend on the chosen procedures, including fixed line numbers and ranges.
+- For each entry in `TASKS`, define `NAME_target`, `NAME_with` and
+  `NAME_without`. Optionally define `NAME_impact` and `NAME_check`.
+  A known file path can appear in arguments. Use `require_output` in
+  `NAME_check` to require specific strings in stdout across all conditions.
+  These checks establish minimum evidence, not exhaustive semantic parity.
 
 ## Targets
 
@@ -56,6 +61,7 @@ than for their output size.
 | `outline` | `core_ext/string/inflections.rb` | Mid-sized file whose structure is the question. |
 | `method_in_class` | `ActionController::Metal#dispatch` | Known file, one method of interest. |
 | `def_body_ambiguous` | `ActiveModel::Errors#initialize` | Extremely common name; `defs` hits its default limit of 50. |
+| `callers` | Three methods around `assert_valid_keys` in Active Model callbacks | Compare refs plus outline, two lines of leading rg context and impact with all three call lines and enclosing names required. |
 
 In `def_body`, the first `rg` hit in path order is a comment in
 `attribute_methods.rb`, not the definition; the without condition still reads
