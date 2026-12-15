@@ -34,9 +34,10 @@ var commands = []command{
 	{name: "init", usage: "mzci init [--db RELATIVE_DB] [--force] [--format text|json] [ROOT]", summary: "initialize project config and an empty index"},
 	{name: "rebuild", usage: "mzci rebuild [--db DB] [--max-bytes N] [-v|--verbose] [--format text|json] [ROOT]", summary: "atomically rebuild the full index"},
 	{name: "update", usage: "mzci update [--db DB] [--max-bytes N] [--adopt] [-v|--verbose] [--format text|json] [ROOT]", summary: "create or incrementally refresh the index"},
-	{name: "defs", usage: "mzci defs [--root ROOT|--db DB] [--kind KIND] [--language LANG] [--path QUERY] [--list] [--details] [--format text|json] [QUERY]", summary: "list or find symbol definitions"},
-	{name: "outline", usage: "mzci outline [--root ROOT|--db DB] [--details] [--format text|json] PATH", summary: "show symbols in one indexed file"},
-	{name: "refs", usage: "mzci refs [--root ROOT|--db DB] [--kind KIND]... [--language LANG] [--path QUERY] [--ignore-case] [--limit N] [--details] [--format text|json] NAME", summary: "find likely symbol references"},
+	{name: "defs", usage: "mzci defs [--root ROOT|--db DB] [--kind KIND] [--language LANG] [--path QUERY] [--list] [-q|--details] [--format text|json] [QUERY]", summary: "list or find symbol definitions"},
+	{name: "outline", usage: "mzci outline [--root ROOT|--db DB] [-q|--details] [--format text|json] PATH", summary: "show symbols in one indexed file"},
+	{name: "refs", usage: "mzci refs [--root ROOT|--db DB] [--kind KIND]... [--language LANG] [--path QUERY] [--ignore-case] [--limit N] [-q|--details] [--format text|json] NAME", summary: "find likely symbol references"},
+	{name: "impact", usage: "mzci impact [--root ROOT|--db DB] [--language LANG] [--path QUERY] [--limit N] [--calls] [--summary] [--format text|json] NAME", summary: "estimate change scope from indexed reference candidates"},
 	{name: "files", usage: "mzci files [--root ROOT|--db DB] [--language LANG] [--status indexed|skipped|all] [--explain] [--list] [--details] [--format text|json] [QUERY]", summary: "list or find indexed and encoding-skipped files"},
 	{name: "sql", usage: "mzci sql [--root ROOT|--db DB] [--format text|json] [SQL]", summary: "run read-only SQL"},
 	{name: "show", usage: "mzci show [--root ROOT|--db DB] --line N [--context N] [--format text|json] PATH", summary: "show indexed source around a line"},
@@ -80,6 +81,8 @@ func commandHandler(name string) func([]string) error {
 		return cmdOutline
 	case "refs":
 		return cmdRefs
+	case "impact":
+		return cmdImpact
 	case "files":
 		return cmdFiles
 	case "sql":

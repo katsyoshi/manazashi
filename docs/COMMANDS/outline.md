@@ -9,7 +9,7 @@ rows for recognized block calls. See [RSpec outline entries](../DESIGNS/rspec-ou
 ## Usage
 
 ```text
-mzci outline [--root ROOT|--db DB] [--details] [--format text|json] PATH
+mzci outline [--root ROOT|--db DB] [-q|--details] [--format text|json] PATH
 ```
 
 `PATH` is required. A leading slash is removed and separators are normalized
@@ -62,3 +62,8 @@ source.
   tie-breaker. Whether ambiguous suffixes should error or list candidates is
   undecided.
 - Whether qualified names or explicit ownership are needed in outlines.
+
+## Location-only output
+
+Use `-q` for [location-only text](../DESIGNS/locations.md) without source snippets.
+It preserves result order and cannot be combined with JSON or `--details`.
