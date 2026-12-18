@@ -52,22 +52,29 @@ func ExtractIndex(e *Extractor, path, lang string, lines []string) ([]Symbol, Fa
 	return out, facts
 }
 
+// goCallBase strips parentheses, type arguments and nested indexes from a callee.
+func goCallBase(expr ast.Expr) ast.Expr {
+	for {
+		switch x := ast.Unparen(expr).(type) {
+		case *ast.IndexExpr:
+			expr = x.X
+		case *ast.IndexListExpr:
+			expr = x.X
+		default:
+			return x
+		}
+	}
+}
+
 func (f *Facts) goCalls(file *ast.File, fs *token.FileSet, source string) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		c, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		expr := ast.Unparen(c.Fun)
-		switch x := expr.(type) {
-		case *ast.IndexExpr:
-			expr = ast.Unparen(x.X)
-		case *ast.IndexListExpr:
-			expr = ast.Unparen(x.X)
-		}
 		var id *ast.Ident
 		var receiver string
-		switch x := expr.(type) {
+		switch x := goCallBase(c.Fun).(type) {
 		case *ast.Ident:
 			id = x
 		case *ast.SelectorExpr:

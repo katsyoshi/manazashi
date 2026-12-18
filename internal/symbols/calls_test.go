@@ -76,3 +76,16 @@ end`)
 		t.Fatalf("relations: %+v", f)
 	}
 }
+
+func TestGoNestedIndexedCalls(t *testing.T) {
+	f := indexFacts(t, "go", `package p
+func run(handlers [][]func(), obj struct{handlers [][]func()}) {
+ handlers[0][0]()
+ (obj.handlers[0])[0]()
+ _ = handlers[0][0]
+}`)
+	want := []Call{{3, 2, "handlers", "", "call"}, {4, 7, "handlers", "obj", "call"}}
+	if f.Incomplete || !slices.Equal(f.Calls, want) {
+		t.Fatalf("got %+v, want %+v", f, want)
+	}
+}
