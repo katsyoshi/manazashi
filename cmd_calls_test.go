@@ -45,6 +45,33 @@ end
 	if err := Run([]string{"rebuild", "--db", db, root}); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("refs", func(t *testing.T) {
+		base := []string{"refs", "--db", db, "--calls"}
+		var detail refsJSONResult
+		decodeRunJSON(t, append(base, "--language", "ruby", "--path", "a.rb", "--kind", "method", "--limit", "1", "--details", "--format", "json", "save!"), &detail)
+		q := detail.Query
+		if !q.CallsOnly || !q.CaseSensitive || q.Limit != 1 || q.Language == nil || *q.Language != "ruby" || q.Path == nil || *q.Path != "a.rb" || len(q.Kinds) != 1 || len(detail.Definitions) != 2 || len(detail.Candidates) != 1 {
+			t.Fatal(detail)
+		}
+		hit := detail.Candidates[0]
+		if hit.Line != 8 || hit.Language == nil || *hit.Language != "ruby" {
+			t.Fatal(hit)
+		}
+		var compact refsCompactJSONResult
+		decodeRunJSON(t, append(base, "--format", "json", "--kind", "function", "save!"), &compact)
+		if len(compact.Definitions) != 0 || len(compact.Candidates) != 1 || len(compact.Candidates[0].Lines) != 4 || !compact.Query.CallsOnly {
+			t.Fatal(compact)
+		}
+		if got := captureRunOutput(t, append(base, "-q", "save!")); !strings.HasSuffix(got, "candidates\na.rb|8,9,10,14\n") {
+			t.Fatal(got)
+		}
+		if got := captureRunOutput(t, append(base, "--format", "json", "--details", "Missing")); !strings.Contains(got, `"definitions":[],"candidates":[]`) {
+			t.Fatal(got)
+		}
+		if err := Run(append(base, "--ignore-case", "save!")); err == nil {
+			t.Fatal("expected incompatible flags")
+		}
+	})
 	args := []string{"impact", "--db", db, "--calls", "--format", "json"}
 	query := func(extra ...string) impactResult {
 		var r impactResult
@@ -116,6 +143,9 @@ func TestCallIndexLifecycle(t *testing.T) {
 	decodeRunJSON(t, []string{"impact", "--calls", "--language", "rust", "--format", "json", "--db", db, "trace"}, &r)
 	if r.Summary.CallSites != 2 || r.Summary.CandidateLines != 1 {
 		t.Fatal(r)
+	}
+	if got := captureRunOutput(t, []string{"refs", "--db", db, "--language", "rust", "--calls", "trace"}); !strings.Contains(got, "call sites:") || strings.Count(got, "trace!(a)") != 1 {
+		t.Fatal(got)
 	}
 	write("item.rb", "class Item\n prepend Hooks\nend\n")
 	runGit(t, root, "rm", "--cached", "item.rs")

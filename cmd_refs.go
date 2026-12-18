@@ -25,6 +25,7 @@ func (values *stringListFlag) Set(value string) error {
 }
 
 type refsQueryJSON struct {
+	CallsOnly     bool     `json:"calls_only,omitempty"`
 	Name          string   `json:"name"`
 	Kinds         []string `json:"kinds"`
 	Language      *string  `json:"language"`
@@ -42,7 +43,7 @@ type refsCandidateJSON struct {
 }
 
 type refsJSONResult struct {
-	incompleteFiles int
+	IncompleteFiles int                 `json:"incomplete_files,omitempty"`
 	Query           refsQueryJSON       `json:"query"`
 	Definitions     []defsJSONRow       `json:"definitions"`
 	Candidates      []refsCandidateJSON `json:"candidates"`
@@ -55,9 +56,10 @@ type refsCandidateGroupJSON struct {
 }
 
 type refsCompactJSONResult struct {
-	Query       refsQueryJSON            `json:"query"`
-	Definitions []defsCompactJSONRow     `json:"definitions"`
-	Candidates  []refsCandidateGroupJSON `json:"candidates"`
+	IncompleteFiles int                      `json:"incomplete_files,omitempty"`
+	Query           refsQueryJSON            `json:"query"`
+	Definitions     []defsCompactJSONRow     `json:"definitions"`
+	Candidates      []refsCandidateGroupJSON `json:"candidates"`
 }
 
 type refsRawCandidate struct {
@@ -73,6 +75,7 @@ func cmdRefs(args []string) error {
 	db := fs.String("db", "", "database path")
 	language := fs.String("language", "", "language filter")
 	pathFilter := fs.String("path", "", "repository-relative path substring filter")
+	calls := fs.Bool("calls", false, "only indexed Ruby, Go and Rust call sites")
 	ignoreCase := fs.Bool("ignore-case", false, "match identifiers without case sensitivity")
 	limit := fs.Int("limit", 100, "maximum reference candidates")
 	locations := fs.Bool("q", false, "show locations without source text")
@@ -93,15 +96,26 @@ func cmdRefs(args []string) error {
 	if *locations && (*details || format != outputFormatText) {
 		return errors.New("-q requires text output without --details")
 	}
+	if *calls && *ignoreCase {
+		return errors.New("--calls requires exact names and cannot be combined with --ignore-case")
+	}
 	dbPath, _, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
 	name := fs.Arg(0)
 	normalizedKinds := sortStringsUnique([]string(kinds))
-	result, err := loadRefsResult(dbPath, name, normalizedKinds, *language, *pathFilter, !*ignoreCase, *limit)
+	var result refsJSONResult
+	if *calls {
+		result, err = loadCallResult(dbPath, name, normalizedKinds, *language, *pathFilter, *limit)
+	} else {
+		result, err = loadRefsResult(dbPath, name, normalizedKinds, *language, *pathFilter, !*ignoreCase, *limit)
+	}
 	if err != nil {
 		return err
+	}
+	if format == outputFormatText && result.IncompleteFiles > 0 {
+		fmt.Fprintf(os.Stderr, "warning: %d incomplete parses in matching files\n", result.IncompleteFiles)
 	}
 	if *locations {
 		return writeRefsLocations(result)
@@ -120,9 +134,10 @@ func cmdRefs(args []string) error {
 // groups candidates by path. Candidates are already ordered by path and line.
 func compactRefsResult(result refsJSONResult) refsCompactJSONResult {
 	compact := refsCompactJSONResult{
-		Query:       result.Query,
-		Definitions: make([]defsCompactJSONRow, 0, len(result.Definitions)),
-		Candidates:  make([]refsCandidateGroupJSON, 0),
+		Query:           result.Query,
+		IncompleteFiles: result.IncompleteFiles,
+		Definitions:     make([]defsCompactJSONRow, 0, len(result.Definitions)),
+		Candidates:      make([]refsCandidateGroupJSON, 0),
 	}
 	for _, definition := range result.Definitions {
 		compact.Definitions = append(compact.Definitions, defsCompactJSONRow{
@@ -316,7 +331,11 @@ func writeRefsText(result refsJSONResult) {
 		fmt.Printf("  %s:%d  %s %s\n", definition.Path, definition.Line, definition.Kind, definition.Name)
 	}
 	fmt.Println()
-	fmt.Println("references:")
+	if result.Query.CallsOnly {
+		fmt.Println("call sites:")
+	} else {
+		fmt.Println("references:")
+	}
 	currentPath := ""
 	for _, candidate := range result.Candidates {
 		if candidate.Path != currentPath {

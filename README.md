@@ -282,6 +282,7 @@ Find likely symbol references:
 
 ```sh
 mzci refs --root /path/to/repo parse_config
+mzci refs --calls -q --language ruby 'save!'
 mzci refs --root /path/to/repo --kind function --kind method parse_config
 mzci refs --root /path/to/repo --language go --ignore-case --format json parseConfig
 ```

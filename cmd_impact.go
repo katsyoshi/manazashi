@@ -74,7 +74,7 @@ func cmdImpact(args []string) error {
 	}
 	var refs refsJSONResult
 	if *calls {
-		refs, err = loadCallResult(dbPath, fs.Arg(0), *lang, *filter, *limit+1)
+		refs, err = loadCallResult(dbPath, fs.Arg(0), nil, *lang, *filter, *limit+1)
 	} else {
 		refs, err = loadRefsResult(dbPath, fs.Arg(0), nil, *lang, *filter, true, *limit+1)
 	}
@@ -86,7 +86,7 @@ func cmdImpact(args []string) error {
 		return err
 	}
 	result.Summary.CallsOnly = *calls
-	result.Summary.IncompleteFiles = refs.incompleteFiles
+	result.Summary.IncompleteFiles = refs.IncompleteFiles
 	if format == outputFormatJSON {
 		if *summary {
 			return writeJSON(os.Stdout, result.Summary)

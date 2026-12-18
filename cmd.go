@@ -36,7 +36,7 @@ var commands = []command{
 	{name: "update", usage: "mzci update [--db DB] [--max-bytes N] [--adopt] [-v|--verbose] [--format text|json] [ROOT]", summary: "create or incrementally refresh the index"},
 	{name: "defs", usage: "mzci defs [--root ROOT|--db DB] [--kind KIND] [--language LANG] [--path QUERY] [--list] [-q|--details] [--format text|json] [QUERY]", summary: "list or find symbol definitions"},
 	{name: "outline", usage: "mzci outline [--root ROOT|--db DB] [-q|--details] [--format text|json] PATH", summary: "show symbols in one indexed file"},
-	{name: "refs", usage: "mzci refs [--root ROOT|--db DB] [--kind KIND]... [--language LANG] [--path QUERY] [--ignore-case] [--limit N] [-q|--details] [--format text|json] NAME", summary: "find likely symbol references"},
+	{name: "refs", usage: "mzci refs [--root ROOT|--db DB] [--kind KIND]... [--language LANG] [--path QUERY] [--calls|--ignore-case] [--limit N] [-q|--details] [--format text|json] NAME", summary: "find likely symbol references"},
 	{name: "impact", usage: "mzci impact [--root ROOT|--db DB] [--language LANG] [--path QUERY] [--limit N] [--calls] [--summary] [--format text|json] NAME", summary: "estimate change scope from indexed reference candidates"},
 	{name: "files", usage: "mzci files [--root ROOT|--db DB] [--language LANG] [--status indexed|skipped|all] [--explain] [--list] [--details] [--format text|json] [QUERY]", summary: "list or find indexed and encoding-skipped files"},
 	{name: "sql", usage: "mzci sql [--root ROOT|--db DB] [--format text|json] [SQL]", summary: "run read-only SQL"},
