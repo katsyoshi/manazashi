@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -68,7 +69,7 @@ end
 	if s := query("Run").Summary; s.CallSites != 2 || s.CandidateLines != 1 {
 		t.Fatal(s)
 	}
-	if err := Run(append(args, "--language", "rust", "Run")); err == nil {
+	if err := Run(append(args, "--language", "java", "Run")); err == nil {
 		t.Fatal("accepted unsupported language")
 	}
 	if err := os.WriteFile(filepath.Join(root, "a.rb"), []byte("obj.save!\n"), 0644); err != nil {
@@ -82,5 +83,49 @@ end
 	}
 	if s := query("save!").Summary; s.CallSites != 1 || s.Definitions != 0 {
 		t.Fatal(s)
+	}
+}
+
+func TestCallIndexLifecycle(t *testing.T) {
+	for _, tool := range []string{"git", "sqlite3"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	root := t.TempDir()
+	db := filepath.Join(t.TempDir(), "sites.sqlite")
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, p), []byte(s), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("item.rb", "class Item < Base\n include M\n attr_reader :size\nend\n")
+	write("item.rs", "impl Work for Item { fn run(&self) { trace!(a); trace!(b); } }")
+	initGitRepo(t, root, "item.rb", "item.rs")
+	build := func(cmd string) {
+		t.Helper()
+		if err := Run([]string{cmd, "--db", db, root}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build("rebuild")
+	assertSQLiteValue(t, db, "select count(*) from relations", "3")
+	assertSQLiteValue(t, db, "select name from ruby_declarations", "attr_reader")
+	var r impactResult
+	decodeRunJSON(t, []string{"impact", "--calls", "--language", "rust", "--format", "json", "--db", db, "trace"}, &r)
+	if r.Summary.CallSites != 2 || r.Summary.CandidateLines != 1 {
+		t.Fatal(r)
+	}
+	write("item.rb", "class Item\n prepend Hooks\nend\n")
+	runGit(t, root, "rm", "--cached", "item.rs")
+	build("update")
+	assertSQLiteValue(t, db, "select name from calls", "prepend")
+	assertSQLiteValue(t, db, "select target from relations", "Hooks")
+	assertSQLiteValue(t, db, "select count(*) from ruby_declarations", "0")
+	assertSQLiteValue(t, db, "pragma foreign_key_check", "")
+	assertSQLiteValue(t, db, "update meta set value='4' where key='schema_version'; select changes()", "1")
+	if err := Run([]string{"impact", "--calls", "--db", db, "trace"}); err == nil || !strings.Contains(err.Error(), "rebuild") {
+		t.Fatalf("old schema: %v", err)
 	}
 }

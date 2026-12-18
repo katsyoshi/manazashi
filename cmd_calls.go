@@ -1,68 +1,44 @@
 package manazashi
 
-import (
-	"errors"
-	"strings"
-
-	"github.com/katsyoshi/manazashi/internal/symbols"
-)
+import "errors"
 
 func loadCallResult(db, name, language, filter string, limit int) (refsJSONResult, error) {
 	result := refsJSONResult{Query: refsQueryJSON{Name: name}}
-	where := "f.language in ('ruby','go')"
+	where := "f.language in ('ruby','go','rust')"
 	if language != "" {
-		if language != "go" && language != "ruby" {
-			return result, errors.New("--calls supports ruby and go")
+		if language != "go" && language != "ruby" && language != "rust" {
+			return result, errors.New("--calls supports ruby, go and rust")
 		}
 		where = "f.language = " + quote(language)
 	}
 	if filter != "" {
 		where += " and f.path like " + quote("%"+filter+"%") + " collate nocase"
 	}
+	meta, err := loadMeta(db)
+	if err != nil {
+		return result, err
+	}
+	if meta["schema_version"] != schemaVersion {
+		return result, errors.New("incompatible call index: run mzci rebuild")
+	}
 	q := quote(name)
 	if err := sqliteJSONQuery(db, formatEmbeddedSQL("call_definitions.sql", where, q), &result.Definitions); err != nil {
 		return result, err
 	}
-	var ruby *symbols.RubyCalls
-	const batch = 16
-	after := ""
-	for {
-		var files []struct{ Path, Language, Source string }
-		sql := formatEmbeddedSQL("call_sources.sql", where, quote(after), q, batch)
-		if err := sqliteJSONQuery(db, sql, &files); err != nil {
-			return result, err
-		}
-		for _, f := range files {
-			after = f.Path
-			var counts map[int]int
-			var complete bool
-			if f.Language == "ruby" {
-				if ruby == nil {
-					var err error
-					ruby, err = symbols.NewRubyCalls()
-					if err != nil {
-						return result, err
-					}
-					defer ruby.Close()
-				}
-				counts, complete = ruby.Lines([]byte(f.Source), name)
-			} else {
-				counts, complete = symbols.GoCallLines(f.Source, name)
-			}
-			if !complete {
-				result.incompleteFiles++
-			}
-			for i, text := range strings.Split(f.Source, "\n") {
-				if count := counts[i+1]; count > 0 {
-					result.Candidates = append(result.Candidates, refsCandidateJSON{Path: f.Path, Line: i + 1, Text: text, callSites: count})
-					if len(result.Candidates) == limit {
-						return result, nil
-					}
-				}
-			}
-		}
-		if len(files) < batch {
-			return result, nil
-		}
+	var rows []struct {
+		Path, Text  string
+		Line, Sites int
 	}
+	if err := sqliteJSONQuery(db, formatEmbeddedSQL("call_sites.sql", where, q, limit), &rows); err != nil {
+		return result, err
+	}
+	for _, h := range rows {
+		result.Candidates = append(result.Candidates, refsCandidateJSON{Path: h.Path, Line: h.Line, Text: h.Text, callSites: h.Sites})
+	}
+	var incomplete []struct{ Count int }
+	if err := sqliteJSONQuery(db, formatEmbeddedSQL("call_incomplete.sql", where, q), &incomplete); err != nil {
+		return result, err
+	}
+	result.incompleteFiles = incomplete[0].Count
+	return result, nil
 }

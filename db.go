@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const schemaVersion = "4"
+const schemaVersion = "5"
 const contentHashAlgorithm = "sha256"
 const fileSource = "git-tracked"
 

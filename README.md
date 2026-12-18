@@ -298,7 +298,9 @@ reference graph.
 See [`docs/COMMANDS/refs.md`](docs/COMMANDS/refs.md) for the full contract.
 Use [`mzci impact --summary NAME`](docs/COMMANDS/impact.md) to estimate how
 many files to review. Omit `--summary` for matching lines and enclosing symbols.
-For Ruby and Go, `mzci impact --calls NAME` selects [syntactic calls](docs/COMMANDS/impact.md#method-and-function-calls).
+For Ruby, Rust and Go, `mzci impact --calls NAME` selects [syntactic calls](docs/COMMANDS/impact.md#method-and-function-calls).
+Schema 5 stores call sites and structural relations during indexing. Run
+`mzci rebuild .` once for older indexes. See [SQL examples](docs/COMMANDS/impact.md#structural-queries).
 
 `NAME` accepts one identifier per invocation. When several definitions share a
 name, narrow results with `--kind`, `--language`, or `--path` before inspecting
@@ -458,6 +460,9 @@ Main tables:
 - `files`: repository-relative paths and file metadata
 - `symbols`: parser-backed or regex-extracted definitions such as functions,
   methods, classes, modules, interfaces, traits, and types
+- `calls` stores named call sites with optional receivers, including Rust macros
+- `relations` records explicit Ruby inheritance and mixins and Rust trait implementations
+- `ruby_declarations` exposes common declaration calls as a view over indexed lines
 - `lines`: indexed source lines
 - `file_metrics`: per-file line, blank line, comment line, code line, and symbol counts
 - `files_fts` and `symbols_fts`: FTS5 tables when the installed `sqlite3` supports FTS5

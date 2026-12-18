@@ -7,7 +7,7 @@ in the embedded SQL. This document covers storage policy around that schema.
 
 ## Main database
 
-The current schema version is 4. The main database is one completed,
+The current schema version is 5. The main database is one completed,
 replaceable navigation snapshot. It contains canonical indexed source,
 extracted navigation facts, derived metrics, compatibility metadata, and
 optional search projections. Rebuild may assign new internal IDs; consumers

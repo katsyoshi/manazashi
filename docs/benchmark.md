@@ -113,6 +113,27 @@ already strongly explained by the number of changed files, while splitting
 dependent projections would require separate freshness tracking. Measure
 internal build phases before considering component-specific update behavior.
 
+### Indexed calls on Rails
+
+Separate local comparison on Rails `b6cb9ea7`, Go 1.24.4, SQLite 3.46.1
+with FTS5, Linux x86-64, two CPU quota and 8 GiB memory. The baseline
+is the schema 4 implementation from PR #5. Each CLI query ran once for
+warm-up and three times for the median wall time. All three JSON outputs
+matched byte for byte with `impact --language ruby --calls --format json
+--limit 10000 NAME`.
+
+| Name | Parse on lookup | Schema 5 |
+| --- | ---: | ---: |
+| assert_valid_keys | 182.1 ms | 31.5 ms |
+| save! | 1159.8 ms | 47.2 ms |
+| valid? | 720.8 ms | 32.3 ms |
+
+Single rebuilds took 8.47 s and 11.16 s respectively. The database grew
+from 133,947,392 to 153,997,312 bytes (+15.0%) for 295,960 call sites and
+7,096 relations. Single no-change updates took 101 ms and 93 ms.
+These are snapshot measurements. The Ruby results do not measure Rust
+performance or runtime dispatch accuracy.
+
 ### Rails tool benchmark
 
 Run the [fixed procedures](../bench/context/README.md) on Rails `b6cb9ea7`.

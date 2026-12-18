@@ -10,6 +10,10 @@ import (
 type goSymbolExtractor struct{}
 
 func (goSymbolExtractor) extract(path, language string, lines []string) ([]Symbol, bool) {
+	return extractGo(path, language, lines, nil)
+}
+
+func extractGo(path, language string, lines []string, facts *Facts) ([]Symbol, bool) {
 	source := strings.Join(lines, "\n")
 	fileset := token.NewFileSet()
 	file, err := parser.ParseFile(fileset, path, source, parser.SkipObjectResolution)
@@ -20,6 +24,10 @@ func (goSymbolExtractor) extract(path, language string, lines []string) ([]Symbo
 		return nil, false
 	}
 
+	if facts != nil {
+		facts.Incomplete = err != nil
+		facts.goCalls(file, fileset, source)
+	}
 	var out []Symbol
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {

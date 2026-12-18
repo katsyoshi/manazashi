@@ -29,6 +29,17 @@ Run `mzci schema --root "$PWD"` to inspect the tables and columns in the current
 - `signature`: matched definition line
 - `context`: nearby source lines
 
+`calls` (schema 5)
+
+- Join files by file_id. Filter name and kind (call, macro, derive).
+- line and column locate the site. receiver is optional and unresolved.
+
+`relations` (schema 5)
+
+- Join files by file_id. Filter source, kind or target for explicit
+  inherits, includes, extends, prepends and implements syntax.
+- Inspect `ruby_declarations` for common DSL calls and source lines.
+
 `lines`
 
 - `file_id`: `files.id`
