@@ -2,7 +2,7 @@
 # Pinned to rails/rails b6cb9ea7657ea46eb35fdd73b9b2174f7a93a8c0; line numbers
 # below are valid only for that revision.
 
-TASKS=(def_body refs find_file outline method_in_class def_body_ambiguous)
+TASKS=(def_body refs find_file outline method_in_class def_body_ambiguous callers)
 
 # Find ActiveRecord::Persistence#save and read its body. Both sides search
 # activerecord/lib; the without side reads the file holding the intended hit.
@@ -16,7 +16,7 @@ def_body_without() {
   step read read_file activerecord/lib/active_record/persistence.rb
 }
 
-# List callers of Hash#assert_valid_keys across the repository.
+# List references of Hash#assert_valid_keys across the repository.
 refs_target=activesupport/lib/active_support/core_ext/hash/keys.rb
 refs_with() {
   step refs mz refs assert_valid_keys
@@ -62,4 +62,30 @@ def_body_ambiguous_with() {
 def_body_ambiguous_without() {
   step rg rg -n --sort path 'def initialize' activemodel/lib
   step read read_file activemodel/lib/active_model/errors.rb
+}
+
+# Verify shared evidence in addition to the intended file path.
+def_body_check() { require_output 'def save(**options' 'create_or_update(**options'; }
+refs_check() { require_output 'def assert_valid_keys' 'options.assert_valid_keys(:words_connector'; }
+find_file_check() { require_output "$find_file_target"; }
+outline_check() { require_output 'pluralize' 'singularize' 'deconstantize'; }
+method_in_class_check() { require_output 'def dispatch(name, request, response)' 'request.commit_flash'; }
+def_body_ambiguous_check() { require_output 'def initialize(base)' '@errors = []'; }
+
+# Identify the three enclosing methods for assert_valid_keys in this file.
+callers_target=activemodel/lib/active_model/callbacks.rb
+callers_with() {
+  step refs mz refs --path "$callers_target" assert_valid_keys
+  step outline "$MZCI" outline --db "$DB" -q "$callers_target"
+}
+callers_without() {
+  step rg rg -n -B 2 -w assert_valid_keys "$callers_target"
+}
+callers_impact() {
+  step impact "$MZCI" impact --db "$DB" --calls --path "$callers_target" assert_valid_keys
+}
+callers_check() {
+  require_output _define_before_model_callback _define_around_model_callback \
+    _define_after_model_callback 'options.assert_valid_keys(:if, :unless, :prepend)' &&
+    [ "$(grep -oF 'options.assert_valid_keys(:if, :unless, :prepend)' "$cond_out" | wc -l)" -eq 3 ]
 }

@@ -54,41 +54,46 @@ for t in def_save long_read; do
   for c in with without; do
     r="$(row "$t" "$c")"
     [ -n "$r" ] || fail "missing row $t $c"
-    [ "$(cell "$r" 9)" = OK ] || fail "$t $c target not OK: $r"
+    [ "$(cell "$r" 6)" = OK ] || fail "$t $c target not OK: $r"
   done
 done
 
 for c in with without; do
   r="$(row broken "$c")"
-  [ "$(cell "$r" 9)" = NG ] || fail "broken $c should be NG: $r"
-  [ "$(cell "$r" 5)" = 0 ] || fail "broken $c should have 0 chars: $r"
+  [ "$(cell "$r" 6)" = NG ] || fail "broken $c should be NG: $r"
+  [ "$(cell "$r" 4)" = 0 ] || fail "broken $c should have 0 bytes: $r"
 done
 
 r="$(row missing_read with)"
-[ "$(cell "$r" 9)" = NG ] || fail "empty step output should be NG: $r"
+[ "$(cell "$r" 6)" = NG ] || fail "empty step output should be NG: $r"
 
 for c in with without; do
   r="$(row empty_json "$c")"
-  [ "$(cell "$r" 9)" = NG ] || fail "empty JSON result should be NG: $r"
+  [ "$(cell "$r" 6)" = NG ] || fail "empty JSON result should be NG: $r"
 done
 
-r="$(row def_save without)"
-[ "$(cell "$r" 5)" -lt "$(cell "$r" 6)" ] || fail "chars should be fewer than bytes: $r"
+for c in with without impact; do
+  r="$(row multibyte "$c")"
+  calls=1
+  if [ "$c" = with ]; then calls=2; fi
+  [ "$(cell "$r" 4)" = "$((6 * calls))" ] || fail "wrong byte total: $r"
+  [ "$(cell "$r" 5)" = "$calls" ] || fail "wrong tool calls: $r"
+  [ "$(cell "$r" 6)" = OK ] || fail "missing multibyte target: $r"
+done
+for c in with without; do
+  r="$(row partial "$c")"
+  [ "$(cell "$r" 6)" = NG ] || fail "partial output should be NG: $r"
+done
 
-grep -q '^| long_read | without | read | [0-9]* | [0-9]* | 2000 |$' "$tmp/out.md" ||
+expected=$(head -n 2000 "$repo/lib/long.rb" | cat -n | wc -c | tr -d ' ')
+grep -q "^| long_read | without | read | $expected |$" "$tmp/out.md" ||
   fail "long file read should be truncated to 2000 lines"
 
 # Relative --db and --mzci must resolve against the caller's directory.
 (cd "$tmp" && "$here/run.sh" --repo repo --db db.sqlite --mzci ./mzci \
   "$here/testdata/fixture-tasks.sh" >"$tmp/rel.md" 2>/dev/null) || true
-grep -q '^| def_save | with | 2 | [1-9][0-9]* | .* | OK |$' "$tmp/rel.md" ||
+grep -q '^| def_save | with | [1-9][0-9]* | 2 | OK |$' "$tmp/rel.md" ||
   fail "relative paths should work: $(grep def_save "$tmp/rel.md")"
-
-# Without a working UTF-8 locale, characters would silently equal bytes.
-out="$(CONTEXT_BENCH_LOCALES=xx_XX.INVALID "$here/run.sh" --repo "$repo" \
-  --db "$tmp/db.sqlite" --mzci "$tmp/mzci" "$here/testdata/fixture-tasks.sh" 2>/dev/null)" &&
-  fail "missing UTF-8 locale should fail"
-[ -z "$out" ] || fail "missing UTF-8 locale should print nothing on stdout"
 
 out="$("$here/run.sh" --repo "$repo" --db /nonexistent.sqlite --mzci "$tmp/mzci" \
   "$here/testdata/fixture-tasks.sh" 2>/dev/null)" && fail "missing DB should fail"

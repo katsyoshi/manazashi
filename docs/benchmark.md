@@ -113,7 +113,28 @@ already strongly explained by the number of changed files, while splitting
 dependent projections would require separate freshness tracking. Measure
 internal build phases before considering component-specific update behavior.
 
-### Rails context size
+### Rails tool benchmark
+
+Run the [fixed procedures](../bench/context/README.md) on Rails `b6cb9ea7`.
+Each cell gives **Total Output Bytes / Tool Calls** for mzci `741a5a7`
+and ripgrep 15.2.0. All conditions passed the target checks.
+
+| Task | mzci | Shell | impact --calls |
+| --- | ---: | ---: | ---: |
+| def_body | 2,596 / 2 | 48,864 / 2 | — |
+| refs | 4,190 / 1 | 4,526 / 1 | — |
+| find_file | 237 / 1 | 191 / 1 | — |
+| outline | 1,642 / 1 | 13,341 / 1 | — |
+| method_in_class | 4,025 / 2 | 11,653 / 1 | — |
+| def_body_ambiguous | 7,111 / 2 | 28,092 / 2 | — |
+| callers | 641 / 2 | 661 / 1 | 447 / 1 |
+
+The caller task targets one known Ruby file. Two lines of leading context
+happen to include each enclosing method declaration in this revision.
+The method_in_class procedure illustrates the cost of an additional lookup
+when a smaller output requires both outline and show.
+
+### Historical Rails context size
 
 Measured on 2026-11-19 (UTC) with manazashi `35f0464` against the same
 `b6cb9ea7` revision. This compares the text an agent would receive for six

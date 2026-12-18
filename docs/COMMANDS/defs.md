@@ -9,7 +9,7 @@
 ```text
 mzci defs [--root ROOT|--db DB] [--kind KIND]
                 [--language LANG] [--path QUERY] [--limit N] [--list]
-                [--details] [--format text|json] [QUERY]
+                [-q|--details] [--format text|json] [QUERY]
 ```
 
 - Without `--list`, exactly one `QUERY` is required.
@@ -82,3 +82,8 @@ Use `outline` for definitions in one file, `refs` for lexical occurrences, and
 - Public help omits `--limit`.
 - Unlike `refs` and `logs`, `defs` does not require a positive limit; zero
   returns no rows and SQLite treats a negative limit as unbounded.
+
+## Location-only output
+
+Use `-q` for [location-only text](../DESIGNS/locations.md) without source snippets.
+It preserves result order and cannot be combined with JSON or `--details`.

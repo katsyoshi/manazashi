@@ -296,6 +296,9 @@ count. Use `outline` to inspect structure and `show` to read context around a
 selected candidate. Results remain candidates rather than a resolved call or
 reference graph.
 See [`docs/COMMANDS/refs.md`](docs/COMMANDS/refs.md) for the full contract.
+Use [`mzci impact --summary NAME`](docs/COMMANDS/impact.md) to estimate how
+many files to review. Omit `--summary` for matching lines and enclosing symbols.
+For Ruby and Go, `mzci impact --calls NAME` selects [syntactic calls](docs/COMMANDS/impact.md#method-and-function-calls).
 
 `NAME` accepts one identifier per invocation. When several definitions share a
 name, narrow results with `--kind`, `--language`, or `--path` before inspecting

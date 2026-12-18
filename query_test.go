@@ -191,6 +191,23 @@ func TestQueryCommandsJSONOutput(t *testing.T) {
 		t.Fatalf("missing outline JSON = %#v, want []", missingOutline)
 	}
 
+	for _, tc := range []struct{ cmd, arg, want string }{
+		{"defs", "RunTask", "main.go|10|function|RunTask\n"},
+		{"outline", "main.go", "4|function|main\n10|function|RunTask\n"},
+		{"refs", "RunTask", "definitions\nmain.go|10|function|RunTask\ncandidates\nmain.go|3,5\n"},
+		{"refs", "Missing", ""},
+	} {
+		args := []string{tc.cmd, "--db", db, "-q"}
+		if got := captureRunOutput(t, append(args, tc.arg)); got != tc.want {
+			t.Errorf("%s -q = %q, want %q", tc.cmd, got, tc.want)
+		}
+		for _, flags := range [][]string{{"--details"}, {"--format", "json"}} {
+			if err := Run(append(append(args, flags...), tc.arg)); err == nil || !strings.Contains(err.Error(), "-q") {
+				t.Errorf("%s -q %v: %v", tc.cmd, flags, err)
+			}
+		}
+	}
+
 	var references refsJSONResult
 	decodeRunJSON(t, []string{"refs", "--db", db, "--kind", "function", "--kind", "class", "--language", "go", "--details", "--format", "json", "RunTask"}, &references)
 	if references.Query.Name != "RunTask" || !references.Query.CaseSensitive || len(references.Query.Kinds) != 2 || references.Query.Kinds[0] != "class" || references.Query.Kinds[1] != "function" {

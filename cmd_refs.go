@@ -34,16 +34,18 @@ type refsQueryJSON struct {
 }
 
 type refsCandidateJSON struct {
-	Path     string  `json:"path"`
-	Line     int     `json:"line"`
-	Language *string `json:"language"`
-	Text     string  `json:"text"`
+	callSites int
+	Path      string  `json:"path"`
+	Line      int     `json:"line"`
+	Language  *string `json:"language"`
+	Text      string  `json:"text"`
 }
 
 type refsJSONResult struct {
-	Query       refsQueryJSON       `json:"query"`
-	Definitions []defsJSONRow       `json:"definitions"`
-	Candidates  []refsCandidateJSON `json:"candidates"`
+	incompleteFiles int
+	Query           refsQueryJSON       `json:"query"`
+	Definitions     []defsJSONRow       `json:"definitions"`
+	Candidates      []refsCandidateJSON `json:"candidates"`
 }
 
 // refsCandidateGroupJSON holds one file's candidates as [line, text] pairs.
@@ -73,6 +75,7 @@ func cmdRefs(args []string) error {
 	pathFilter := fs.String("path", "", "repository-relative path substring filter")
 	ignoreCase := fs.Bool("ignore-case", false, "match identifiers without case sensitivity")
 	limit := fs.Int("limit", 100, "maximum reference candidates")
+	locations := fs.Bool("q", false, "show locations without source text")
 	details := fs.Bool("details", false, "include all fields")
 	formatFlag := fs.String("format", "text", "output format: text or json")
 	var kinds stringListFlag
@@ -87,6 +90,9 @@ func cmdRefs(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *locations && (*details || format != outputFormatText) {
+		return errors.New("-q requires text output without --details")
+	}
 	dbPath, _, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
@@ -96,6 +102,9 @@ func cmdRefs(args []string) error {
 	result, err := loadRefsResult(dbPath, name, normalizedKinds, *language, *pathFilter, !*ignoreCase, *limit)
 	if err != nil {
 		return err
+	}
+	if *locations {
+		return writeRefsLocations(result)
 	}
 	if format == outputFormatJSON {
 		if *details {
@@ -332,4 +341,30 @@ func sortStringsUnique(values []string) []string {
 	}
 	sort.Strings(result)
 	return result
+}
+
+func writeRefsLocations(result refsJSONResult) error {
+	var out strings.Builder
+	if len(result.Definitions) > 0 {
+		out.WriteString("definitions\n")
+		for _, d := range result.Definitions {
+			fmt.Fprintf(&out, "%s|%d|%s|%s\n", d.Path, d.Line, d.Kind, d.Name)
+		}
+	}
+	if len(result.Candidates) > 0 {
+		out.WriteString("candidates\n")
+		for i, c := range result.Candidates {
+			if i == 0 || c.Path != result.Candidates[i-1].Path {
+				if i > 0 {
+					out.WriteByte('\n')
+				}
+				fmt.Fprintf(&out, "%s|%d", c.Path, c.Line)
+			} else {
+				fmt.Fprintf(&out, ",%d", c.Line)
+			}
+		}
+		out.WriteByte('\n')
+	}
+	_, err := fmt.Print(out.String())
+	return err
 }

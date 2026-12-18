@@ -26,6 +26,7 @@ Navigation and composition:
 - [`defs`](COMMANDS/defs.md)
 - [`outline`](COMMANDS/outline.md)
 - [`refs`](COMMANDS/refs.md)
+- [`impact`](COMMANDS/impact.md)
 - [`files`](COMMANDS/files.md)
 - [`show`](COMMANDS/show.md)
 - [`sql`](COMMANDS/sql.md)

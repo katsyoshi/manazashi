@@ -43,3 +43,22 @@ empty_json_with() {
 empty_json_without() {
   step show mz show --line 1 lib/missing.rb
 }
+
+# Each stdout contains 6 bytes with the trailing newline.
+TASKS+=(multibyte partial)
+multibyte_target=café
+multibyte_with() {
+  step first printf 'café\n'
+  step second printf 'café\n'
+}
+multibyte_without() { step single printf 'café\n'; }
+multibyte_impact() { step single printf 'café\n'; }
+multibyte_check() { require_output café; }
+
+partial_target=lib/a.rb
+partial_with() { step error sh -c 'echo lib/a.rb; exit 1'; }
+partial_without() { step miss printf 'lib/a.rb\n'; }
+partial_check() {
+  if [ "$cond" = with ]; then return 0; fi
+  require_output 'def save'
+}

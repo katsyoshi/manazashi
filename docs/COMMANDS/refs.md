@@ -13,7 +13,7 @@ graph.
 
 ```text
 mzci refs [--root ROOT|--db DB] [--kind KIND]... [--language LANG]
-                [--path QUERY] [--ignore-case] [--limit N] [--details]
+                [--path QUERY] [--ignore-case] [--limit N] [-q|--details]
                 [--format text|json] NAME
 ```
 
@@ -233,3 +233,8 @@ mzci refs --ignore-case --limit 20 --format json run_task
 The command interface does not require a particular storage design. Any future
 addition of structural context should be based on demonstrated navigation
 needs and must preserve the lightweight, rebuildable index design.
+
+## Location-only output
+
+Use `-q` for [location-only text](../DESIGNS/locations.md) without source snippets.
+It preserves result order and cannot be combined with JSON or `--details`.

@@ -266,6 +266,14 @@ func writeSchema(w io.Writer, fts bool) {
 }
 
 func runSQLitePrint(db, sql string) error {
+	return runSQLiteWithMode(db, sql, ".headers on\n.mode tabs\n")
+}
+
+func runSQLiteLocations(db, sql string) error {
+	return runSQLiteWithMode(db, sql, ".headers off\n.mode list\n")
+}
+
+func runSQLiteWithMode(db, sql, mode string) error {
 	notice, err := queryLockNotice(db)
 	if err != nil {
 		return err
@@ -283,7 +291,7 @@ func runSQLitePrint(db, sql string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_, _ = io.WriteString(stdin, ".headers on\n.mode tabs\n")
+	_, _ = io.WriteString(stdin, mode)
 	_, _ = io.WriteString(stdin, sql)
 	if !strings.HasSuffix(strings.TrimSpace(sql), ";") {
 		_, _ = io.WriteString(stdin, ";\n")

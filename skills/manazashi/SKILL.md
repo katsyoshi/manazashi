@@ -65,21 +65,28 @@ not update or rebuild solely to make them searchable.
 
 ## Navigate
 
+For change review, use `impact --summary NAME` for counts or `impact NAME`
+for evidence. Check for partial counts and same-name definitions.
+Use `impact --calls NAME` for Ruby or Go call sites. Receiver types are unresolved.
+
 Prefer dedicated commands over raw SQL:
 
 ```bash
-"$TOOL" defs --root "$REPO_ROOT" --format json parse_config
-"$TOOL" refs --root "$REPO_ROOT" --format json parse_config
-"$TOOL" outline --root "$REPO_ROOT" --format json path/to/file.go
+"$TOOL" defs -q --root "$REPO_ROOT" parse_config
+"$TOOL" refs -q --root "$REPO_ROOT" parse_config
+"$TOOL" outline -q --root "$REPO_ROOT" path/to/file.go
 "$TOOL" files --root "$REPO_ROOT" --format json config
-"$TOOL" show --root "$REPO_ROOT" --line 42 --context 20 --format json path/to/file.go
+"$TOOL" show --root "$REPO_ROOT" --line 42 --format json path/to/file.go
 ```
 
 Use `defs`/`outline` for definitions, `refs` for references, `files` for paths,
 and `show` for bounded context. Use `schema`, `stats`, or `metrics` for index
 structure and counts; use `help --format json COMMAND` for exact options.
 
-Navigation output is minimal by default. `outline` rows omit the requested
+Use `-q` for locations first. It omits signatures and groups reference
+candidate line numbers by path. Drop it for source snippets, `--details`,
+or `--format json`. In default JSON,
+`outline` rows omit the requested
 `path`, `files` rows contain only `path`, and `defs`/`refs` omit `language`.
 `refs` groups `candidates` by file, with each `lines` entry a
 `[line, trimmed text]` pair. Add `--details` only when a task needs the

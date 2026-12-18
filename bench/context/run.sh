@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures the context size of fixed navigation procedures with and without
+# Measures output bytes and tool calls of fixed navigation procedures with and without
 # manazashi. See bench/context/README.md.
 set -euo pipefail
 
@@ -39,20 +39,8 @@ if ! "$MZCI" status --db "$DB" --format json >/dev/null 2>&1; then
   exit 1
 fi
 
-# wc -m counts bytes under a non-UTF-8 locale, so pick an installed UTF-8
-# locale that counts "é" as one character, or refuse to measure.
-utf8_locale=
-for candidate in ${CONTEXT_BENCH_LOCALES:-C.UTF-8 C.utf8 en_US.UTF-8 en_US.utf8}; do
-  if [ "$(printf '\303\251' | LC_ALL="$candidate" wc -m 2>/dev/null | tr -d ' ')" = 1 ]; then
-    utf8_locale="$candidate"
-    break
-  fi
-done
-if [ -z "$utf8_locale" ]; then
-  echo "error: no UTF-8 locale available for character counts" >&2
-  exit 1
-fi
-export LC_ALL="$utf8_locale"
+export LC_ALL=C
+export RIPGREP_CONFIG_PATH=
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -70,7 +58,7 @@ read_file() {
 
 step_rows=()
 cond_out=
-cond_steps=0 cond_chars=0 cond_bytes=0 cond_lines=0 cond_empty=0
+cond_calls=0 cond_bytes=0 cond_failed=0
 
 # empty_result FILE succeeds when a step printed nothing or an mzci JSON result
 # with no rows: [], show with no lines, or refs with no definitions or
@@ -89,63 +77,65 @@ step() {
   local label="$1"
   shift
   local out="$work/step"
-  (cd "$REPO" && "$@") </dev/null >"$out" 2>/dev/null || true
-  local chars bytes lines
-  chars=$(wc -m <"$out" | tr -d ' ')
+  if ! (cd "$REPO" && "$@") </dev/null >"$out"; then
+    echo "failed: $task/$cond/$label" >&2
+    cond_failed=1
+  fi
+  local bytes
   bytes=$(wc -c <"$out" | tr -d ' ')
-  lines=$(wc -l <"$out" | tr -d ' ')
   cat "$out" >>"$cond_out"
   printf '%s\n' "$*" >>"$cond_out.cmd"
-  cond_steps=$((cond_steps + 1))
+  cond_calls=$((cond_calls + 1))
   if empty_result "$out"; then
-    cond_empty=1
+    cond_failed=1
   fi
-  cond_chars=$((cond_chars + chars))
   cond_bytes=$((cond_bytes + bytes))
-  cond_lines=$((cond_lines + lines))
-  step_rows+=("| $task | $cond | $label | $chars | $bytes | $lines |")
+  step_rows+=("| $task | $cond | $label | $bytes |")
+}
+
+# Require each piece of evidence in stdout, never in command arguments.
+require_output() {
+  local needle
+  for needle in "$@"; do
+    grep -qF -- "$needle" "$cond_out" || return 1
+  done
 }
 
 # shellcheck source=/dev/null
 . "$taskfile"
 
 failed=0
-echo "| Task | Condition | Steps | Chars | Bytes | Lines | Chars ratio | Target |"
-echo "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"
+echo "| Task | Condition | Total Output Bytes | Tool Calls | Target |"
+echo "| --- | --- | ---: | ---: | --- |"
 for task in "${TASKS[@]}"; do
   target_var="${task}_target"
   target="${!target_var}"
-  with_chars=0
-  for cond in with without; do
+  conditions=(with without)
+  if declare -F "${task}_impact" >/dev/null; then
+    conditions+=(impact)
+  fi
+  for cond in "${conditions[@]}"; do
     cond_out="$work/$cond"
     : >"$cond_out"
     : >"$cond_out.cmd"
-    cond_steps=0 cond_chars=0 cond_bytes=0 cond_lines=0 cond_empty=0
+    cond_calls=0 cond_bytes=0 cond_failed=0
     "${task}_${cond}"
-    # The command line is checked but not measured: an agent reading a file
-    # knows its path from the call, not from the Read output. A step with no
-    # output or an empty JSON result is a failed lookup even when its command
-    # names the target.
-    if [ "$cond_empty" -eq 0 ] && grep -qF -- "$target" "$cond_out" "$cond_out.cmd"; then
-      check=OK
-    else
+    check=OK
+    if [ "$cond_failed" -ne 0 ] || [ "$cond_calls" -eq 0 ] ||
+       ! grep -qF -- "$target" "$cond_out" "$cond_out.cmd"; then
       check=NG
-      failed=1
+    elif declare -F "${task}_check" >/dev/null && ! "${task}_check"; then
+      check=NG
     fi
-    ratio=
-    if [ "$cond" = with ]; then
-      with_chars=$cond_chars
-    elif [ "$cond_chars" -gt 0 ]; then
-      ratio=$(awk -v a="$with_chars" -v b="$cond_chars" 'BEGIN { printf "%.3f", a / b }')
-    fi
-    echo "| $task | $cond | $cond_steps | $cond_chars | $cond_bytes | $cond_lines | $ratio | $check |"
+    if [ "$check" = NG ]; then failed=1; fi
+    echo "| $task | $cond | $cond_bytes | $cond_calls | $check |"
   done
 done
 
 if [ "$show_steps" -eq 1 ]; then
   echo
-  echo "| Task | Condition | Step | Chars | Bytes | Lines |"
-  echo "| --- | --- | --- | ---: | ---: | ---: |"
+  echo "| Task | Condition | Step | Output Bytes |"
+  echo "| --- | --- | --- | ---: |"
   printf '%s\n' "${step_rows[@]}"
 fi
 

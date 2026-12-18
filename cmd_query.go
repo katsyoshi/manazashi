@@ -202,6 +202,7 @@ func cmdDefs(args []string) error {
 	pathFilter := fs.String("path", "", "repository-relative path substring filter")
 	limit := fs.Int("limit", 50, "maximum rows")
 	list := fs.Bool("list", false, "list definitions without a query")
+	locations := fs.Bool("q", false, "show locations without source text")
 	details := fs.Bool("details", false, "include all fields")
 	formatFlag := fs.String("format", "text", "output format: text or json")
 	if err := fs.Parse(args); err != nil {
@@ -213,6 +214,9 @@ func cmdDefs(args []string) error {
 	format, err := parseOutputFormat(*formatFlag)
 	if err != nil {
 		return err
+	}
+	if *locations && (*details || format != outputFormatText) {
+		return errors.New("-q requires text output without --details")
 	}
 	where := "1 = 1"
 	if !*list {
@@ -228,16 +232,23 @@ func cmdDefs(args []string) error {
 	if *pathFilter != "" {
 		where += " and path like " + quote("%"+filepath.ToSlash(*pathFilter)+"%") + " collate nocase"
 	}
+	columns := defsColumns(*details)
+	if *locations {
+		columns = "path, line, kind, name"
+	}
 	var sql string
 	if *list {
-		sql = formatEmbeddedSQL("defs_list.sql", defsColumns(*details), where, *limit)
+		sql = formatEmbeddedSQL("defs_list.sql", columns, where, *limit)
 	} else {
 		query := fs.Arg(0)
-		sql = formatEmbeddedSQL("defs.sql", defsColumns(*details), where, quote(query), quote(query+"%"), *limit)
+		sql = formatEmbeddedSQL("defs.sql", columns, where, quote(query), quote(query+"%"), *limit)
 	}
 	dbPath, _, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
+	}
+	if *locations {
+		return runSQLiteLocations(dbPath, sql)
 	}
 	if format == outputFormatText {
 		return runSQLitePrint(dbPath, sql)
@@ -252,6 +263,7 @@ func cmdOutline(args []string) error {
 	fs := flag.NewFlagSet("outline", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
+	locations := fs.Bool("q", false, "show locations without source text")
 	details := fs.Bool("details", false, "include all fields")
 	formatFlag := fs.String("format", "text", "output format: text or json")
 	if err := fs.Parse(args); err != nil {
@@ -264,11 +276,21 @@ func cmdOutline(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *locations && (*details || format != outputFormatText) {
+		return errors.New("-q requires text output without --details")
+	}
 	path := strings.TrimPrefix(filepath.ToSlash(fs.Arg(0)), "/")
-	sql := formatEmbeddedSQL("outline.sql", quote(path), quote("%/"+path), quote(path), outlineColumns(*details))
+	columns := outlineColumns(*details)
+	if *locations {
+		columns = "symbols.line, symbols.kind, symbols.name"
+	}
+	sql := formatEmbeddedSQL("outline.sql", quote(path), quote("%/"+path), quote(path), columns)
 	dbPath, _, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
+	}
+	if *locations {
+		return runSQLiteLocations(dbPath, sql)
 	}
 	if format == outputFormatText {
 		return runSQLitePrint(dbPath, sql)
