@@ -28,6 +28,7 @@ type fileIndex struct {
 	text           string
 	lines          []string
 	symbols        []codesymbols.Symbol
+	facts          codesymbols.Facts
 	metrics        fileMetrics
 }
 
@@ -42,15 +43,7 @@ func scanFileIndex(root, path string, info fs.FileInfo, config buildConfig) (fil
 	return scanFileIndexWithExtractor(root, path, info, config, nil)
 }
 
-func scanFileIndexWithRubyExtractor(root, path string, info fs.FileInfo, config buildConfig, rubyExtractor *codesymbols.RubyExtractor) (fileIndex, error) {
-	return scanFileIndexCore(root, path, info, config, nil, rubyExtractor)
-}
-
 func scanFileIndexWithExtractor(root, path string, info fs.FileInfo, config buildConfig, extractor *codesymbols.Extractor) (fileIndex, error) {
-	return scanFileIndexCore(root, path, info, config, extractor, nil)
-}
-
-func scanFileIndexCore(root, path string, info fs.FileInfo, config buildConfig, extractor *codesymbols.Extractor, rubyExtractor *codesymbols.RubyExtractor) (fileIndex, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fileIndex{}, err
@@ -79,17 +72,10 @@ func scanFileIndexCore(root, path string, info fs.FileInfo, config buildConfig, 
 	}
 	text := decoded.text
 	lines := splitLines(text)
-	var symbols []codesymbols.Symbol
-	if extractor != nil {
-		symbols = codesymbols.ExtractWithExtractor(extractor, rel, language, lines)
-	} else {
-		symbols = codesymbols.ExtractWithRubyExtractor(rubyExtractor, rel, language, lines)
-	}
-	metrics := computeFileMetrics(language, lines, len(symbols))
+	index.symbols, index.facts = codesymbols.ExtractIndex(extractor, rel, language, lines)
+	index.metrics = computeFileMetrics(language, lines, len(index.symbols))
 	index.text = text
 	index.lines = lines
-	index.symbols = symbols
-	index.metrics = metrics
 	return index, nil
 }
 
@@ -98,7 +84,7 @@ func writeFileIndexDeleteSQL(w io.Writer, path string, fts bool) {
 	if fts {
 		writeSQL(w, "%s\n", formatEmbeddedSQL("file_index_delete_fts.sql", quotedPath, quotedPath))
 	}
-	writeSQL(w, "%s\n", formatEmbeddedSQL("file_index_delete.sql", quotedPath, quotedPath, quotedPath, quotedPath))
+	writeSQL(w, "%s\n", formatEmbeddedSQL("file_index_delete.sql", quotedPath))
 }
 
 func writeFileIndexInsertSQL(w io.Writer, index fileIndex, fts bool, fileID int, symbolID *int) {
@@ -154,6 +140,15 @@ func writeFileIndexInsertSQL(w io.Writer, index fileIndex, fts bool, fileID int,
 	}
 	if index.indexStatus != indexStatusIndexed {
 		return
+	}
+	if index.facts.Incomplete {
+		writeSQL(w, "update files set calls_incomplete = 1 where id = %s;\n", fileIDExpr)
+	}
+	for _, c := range index.facts.Calls {
+		writeSQL(w, "insert into calls(file_id,line,column,name,receiver,kind) values(%s,%d,%d,%s,%s,%s);\n", fileIDExpr, c.Line, c.Column, quote(c.Name), nullableQuote(c.Receiver), quote(c.Kind))
+	}
+	for _, r := range index.facts.Relations {
+		writeSQL(w, "insert into relations(file_id,line,column,source,kind,target) values(%s,%d,%d,%s,%s,%s);\n", fileIDExpr, r.Line, r.Column, quote(r.Source), quote(r.Kind), quote(r.Target))
 	}
 	for lineIndex, line := range index.lines {
 		writeSQL(w, "insert into lines(file_id, line, text) values(%s, %d, %s);\n", fileIDExpr, lineIndex+1, quote(line))

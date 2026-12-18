@@ -15,7 +15,7 @@ Positional arguments are rejected. `--format` defaults to `text`.
 
 ## Behavior and ordering
 
-The command includes ordinary user tables and FTS5 virtual tables. SQLite
+The command includes user tables, views and FTS5 virtual tables. SQLite
 system tables and FTS5 shadow tables are omitted. Rows sort by table name and
 column ordinal.
 

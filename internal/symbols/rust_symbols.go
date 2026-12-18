@@ -63,19 +63,29 @@ func ExtractWithRustExtractor(extractor *RustExtractor, path, language string, l
 }
 
 func (extractor *RustExtractor) extract(path, language string, lines []string) ([]Symbol, bool) {
+	return extractor.extractIndex(path, language, lines, nil)
+}
+
+func (extractor *RustExtractor) extractIndex(path, language string, lines []string, facts *Facts) ([]Symbol, bool) {
 	source := []byte(strings.Join(lines, "\n"))
 	tree := extractor.parser.Parse(source, nil)
 	if tree == nil {
 		return nil, false
 	}
 	defer tree.Close()
+	if facts != nil {
+		facts.Incomplete = tree.RootNode().HasError()
+	}
 
 	var out []Symbol
-	walkRustSymbols(tree.RootNode(), false, path, language, source, lines, &out)
+	walkRustSymbols(tree.RootNode(), facts, false, path, language, source, lines, &out)
 	return out, true
 }
 
-func walkRustSymbols(node *treesitter.Node, methodOwner bool, path, language string, source []byte, lines []string, out *[]Symbol) {
+func walkRustSymbols(node *treesitter.Node, facts *Facts, methodOwner bool, path, language string, source []byte, lines []string, out *[]Symbol) {
+	if facts != nil {
+		facts.rustNode(node, source)
+	}
 	kind := node.Kind()
 	childMethodOwner := methodOwner
 	switch kind {
@@ -100,7 +110,7 @@ func walkRustSymbols(node *treesitter.Node, methodOwner bool, path, language str
 	for i := uint(0); i < node.NamedChildCount(); i++ {
 		child := node.NamedChild(i)
 		if child != nil {
-			walkRustSymbols(child, childMethodOwner, path, language, source, lines, out)
+			walkRustSymbols(child, facts, childMethodOwner, path, language, source, lines, out)
 		}
 	}
 }

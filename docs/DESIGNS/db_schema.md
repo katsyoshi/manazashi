@@ -5,7 +5,7 @@
 This document defines why the main index and operation-log sidecar have their
 current shape, which representations are canonical within the index, and which
 properties consumers may rely on. It is the design contract for schema version
-4, not a transcription of every SQL type, constraint, or index name.
+5, not a transcription of every SQL type, constraint, or index name.
 
 The embedded SQL under `sql/` is the exact executable definition of that
 contract. A design change starts here when it changes a table's responsibility,
@@ -45,6 +45,8 @@ a catalog of relational joins.
 files
   ├──< lines
   ├──< symbols
+  ├──< calls
+  ├──< relations
   └─── file_metrics
 
 meta             index identity and completed-build metadata
@@ -56,7 +58,7 @@ symbols_fts      optional symbol search cache
   └── build_runs operation history without indexed source
 ```
 
-`files` owns the lifecycle of line, symbol, and metric rows. Deleting a file
+`files` owns the lifecycle of line, symbol, call, relation and metric rows. Deleting a file
 removes those dependent facts. FTS rows are maintained explicitly because the
 FTS tables are search projections rather than relational children.
 
@@ -184,3 +186,18 @@ invariants described here requires a schema-version change and rebuild
 behavior. When only an internal SQL detail changes without altering this design
 contract, the SQL and focused tests may change without expanding this document
 into a complete DDL catalog.
+
+## Static calls and relations (schema 5)
+
+Rebuild older snapshots. During indexing reuse the file's parse tree to
+record named calls in Ruby, Go and Rust, including Rust macro invocations.
+Store one row per site with a 1-based physical line and UTF-8 byte column.
+Keep short receiver expressions (up to 256 bytes) and recover full source
+from lines. Resolve enclosing symbols by indexed ranges at query time.
+Keep Ruby DSL calls as calls. A view exposes selected declaration sites
+with their source lines. No inferred methods or runtime dispatch.
+
+Relations record explicit source and target spellings for Ruby inheritance,
+constant mixins and Rust trait implementations. These are local syntax
+facts. Never follow constants or expand macros. Replace all facts for a
+changed file and remove them when its file leaves the index.

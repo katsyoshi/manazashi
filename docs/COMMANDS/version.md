@@ -20,7 +20,7 @@ Text is a `key<TAB>value` table. JSON returns:
 {
   "commit": "0123456789abcdef",
   "build_modified": false,
-  "schema_version": 4,
+  "schema_version": 5,
   "file_source": "git-tracked"
 }
 ```

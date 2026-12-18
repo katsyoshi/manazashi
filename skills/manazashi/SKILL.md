@@ -67,7 +67,7 @@ not update or rebuild solely to make them searchable.
 
 For change review, use `impact --summary NAME` for counts or `impact NAME`
 for evidence. Check for partial counts and same-name definitions.
-Use `impact --calls NAME` for Ruby or Go call sites. Receiver types are unresolved.
+Use `impact --calls NAME` for Ruby, Rust or Go call sites. Receiver types are unresolved.
 
 Prefer dedicated commands over raw SQL:
 

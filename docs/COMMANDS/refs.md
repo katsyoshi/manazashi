@@ -13,9 +13,30 @@ graph.
 
 ```text
 mzci refs [--root ROOT|--db DB] [--kind KIND]... [--language LANG]
-                [--path QUERY] [--ignore-case] [--limit N] [-q|--details]
+                [--path QUERY] [--calls|--ignore-case] [--limit N] [-q|--details]
                 [--format text|json] NAME
 ```
+
+### Indexed calls
+
+```sh
+mzci refs --calls --language ruby 'save!'
+mzci refs --calls -q --language rust trace
+mzci refs --calls --format json --details Run
+```
+
+Use `--calls` for [indexed syntax matches](impact.md#method-and-function-calls)
+in Ruby, Go and Rust. Requires schema 5. Supply the exact unqualified
+name, omitting the Rust macro bang. Each matching line appears once,
+including calls on a definition line. The limit counts lines. Repeated
+`--kind` filters only definitions. Use `impact --calls` for enclosing
+symbols and individual site counts.
+
+JSON adds `query.calls_only: true`. Partial parses are reported in the
+top-level `incomplete_files` count when positive, or on stderr for text.
+The default lexical rules below apply when `--calls` is absent.
+
+### Default lookup
 
 - `NAME` is required.
 - Matching is case-sensitive by default.

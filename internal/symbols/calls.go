@@ -2,89 +2,217 @@ package symbols
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 
-	treesitter "github.com/tree-sitter/go-tree-sitter"
-	treesitterruby "github.com/tree-sitter/tree-sitter-ruby/bindings/go"
+	ts "github.com/tree-sitter/go-tree-sitter"
 )
 
-// RubyCalls reuses a parser and a call-only query across indexed files.
-type RubyCalls struct {
-	parser *treesitter.Parser
-	query  *treesitter.Query
+type Call struct {
+	Line, Column         int
+	Name, Receiver, Kind string
 }
 
-func NewRubyCalls() (*RubyCalls, error) {
-	lang := treesitter.NewLanguage(treesitterruby.Language())
-	p := treesitter.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		p.Close()
-		return nil, err
-	}
-	q, err := treesitter.NewQuery(lang, "(call method: (_) @method)")
-	if err != nil {
-		p.Close()
-		return nil, err
-	}
-	return &RubyCalls{p, q}, nil
+type Relation struct {
+	Line, Column         int
+	Source, Kind, Target string
 }
 
-func (r *RubyCalls) Close() { r.query.Close(); r.parser.Close() }
+type Facts struct {
+	Calls      []Call
+	Relations  []Relation
+	Incomplete bool
+}
 
-// Lines counts explicit method sites by physical line, including multiple
-// calls in one expression. Bare identifiers can denote local variables.
-func (r *RubyCalls) Lines(source []byte, name string) (map[int]int, bool) {
-	tree := r.parser.Parse(source, nil)
-	if tree == nil {
-		return nil, false
+// ExtractIndex uses the same syntax tree for definitions and call sites.
+func ExtractIndex(e *Extractor, path, lang string, lines []string) ([]Symbol, Facts) {
+	var facts Facts
+	var out []Symbol
+	var ok bool
+	switch lang {
+	case "go":
+		out, ok = extractGo(path, lang, lines, &facts)
+	case "ruby", "rust":
+		if e == nil {
+			e = NewExtractor()
+			defer e.Close()
+		}
+		switch parser := e.extractors[lang].(type) {
+		case *RubyExtractor:
+			out, ok = parser.extractIndex(path, lang, lines, &facts)
+		case *RustExtractor:
+			out, ok = parser.extractIndex(path, lang, lines, &facts)
+		}
+	default:
+		return ExtractWithExtractor(e, path, lang, lines), facts
 	}
-	defer tree.Close()
-	cursor := treesitter.NewQueryCursor()
-	defer cursor.Close()
-	root := tree.RootNode()
-	matches := cursor.Matches(r.query, root, source)
-	counts := map[int]int{}
-	for m := matches.Next(); m != nil; m = matches.Next() {
-		n := m.Captures[0].Node
-		if n.Utf8Text(source) == name {
-			counts[int(n.StartPosition().Row)+1]++
+	if !ok {
+		facts.Incomplete = true
+		out, _ = regexSymbolExtractor{}.extract(path, lang, lines)
+	}
+	return out, facts
+}
+
+// goCallBase strips parentheses, type arguments and nested indexes from a callee.
+func goCallBase(expr ast.Expr) ast.Expr {
+	for {
+		switch x := ast.Unparen(expr).(type) {
+		case *ast.IndexExpr:
+			expr = x.X
+		case *ast.IndexListExpr:
+			expr = x.X
+		default:
+			return x
 		}
 	}
-	return counts, !root.HasError()
 }
 
-func GoCallLines(source, name string) (map[int]int, bool) {
-	fs := token.NewFileSet()
-	file, err := parser.ParseFile(fs, "", source, parser.SkipObjectResolution)
-	if file == nil {
-		return nil, false
-	}
-	counts := map[int]int{}
+func (f *Facts) goCalls(file *ast.File, fs *token.FileSet, source string) {
 	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
+		c, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		id := callName(call.Fun)
-		if id != nil && id.Name == name {
-			counts[physicalPosition(fs, id.Pos()).Line]++
+		var id *ast.Ident
+		var receiver string
+		switch x := goCallBase(c.Fun).(type) {
+		case *ast.Ident:
+			id = x
+		case *ast.SelectorExpr:
+			id = x.Sel
+			start, end := physicalPosition(fs, x.X.Pos()).Offset, physicalPosition(fs, x.X.End()).Offset
+			if start >= 0 && end >= start && end <= len(source) && end-start <= 256 {
+				receiver = source[start:end]
+			}
+		default:
+			return true
+		}
+		p := physicalPosition(fs, id.Pos())
+		if p.Line > 0 && id.Name != "" {
+			f.Calls = append(f.Calls, Call{p.Line, p.Column, id.Name, receiver, "call"})
 		}
 		return true
 	})
-	return counts, err == nil
 }
 
-func callName(expr ast.Expr) *ast.Ident {
-	switch e := ast.Unparen(expr).(type) {
-	case *ast.Ident:
-		return e
-	case *ast.SelectorExpr:
-		return e.Sel
-	case *ast.IndexExpr:
-		return callName(e.X)
-	case *ast.IndexListExpr:
-		return callName(e.X)
+func nodeText(n *ts.Node, src []byte) string {
+	if n == nil {
+		return ""
 	}
-	return nil
+	return n.Utf8Text(src)
+}
+
+func (f *Facts) call(name, receiver *ts.Node, kind string, src []byte) {
+	if name == nil || name.IsMissing() || name.EndByte() == name.StartByte() {
+		return
+	}
+	if receiver != nil && receiver.EndByte()-receiver.StartByte() > 256 {
+		receiver = nil
+	}
+	p := name.StartPosition()
+	f.Calls = append(f.Calls, Call{int(p.Row) + 1, int(p.Column) + 1, name.Utf8Text(src), nodeText(receiver, src), kind})
+}
+
+func (f *Facts) relation(owner, kind string, target *ts.Node, src []byte) {
+	if owner == "" || target == nil || target.IsMissing() {
+		return
+	}
+	p := target.StartPosition()
+	f.Relations = append(f.Relations, Relation{int(p.Row) + 1, int(p.Column) + 1, owner, kind, target.Utf8Text(src)})
+}
+
+func (f *Facts) rubyNode(n *ts.Node, owner string, src []byte) {
+	switch n.Kind() {
+	case "class", "module":
+		owner = nodeText(n.ChildByFieldName("name"), src)
+		if parent := n.ChildByFieldName("superclass"); parent != nil {
+			target := parent.NamedChild(0)
+			if _, ok := rubyConstantPath(target, src); ok {
+				f.relation(owner, "inherits", target, src)
+			}
+		}
+	case "method", "singleton_method", "singleton_class", "block", "do_block", "lambda":
+		owner = ""
+	case "call":
+		name, receiver := n.ChildByFieldName("method"), n.ChildByFieldName("receiver")
+		f.call(name, receiver, "call", src)
+		if owner != "" && (receiver == nil || receiver.Kind() == "self") {
+			op := nodeText(name, src)
+			args := n.ChildByFieldName("arguments")
+			if args != nil && (op == "include" || op == "prepend" || op == "extend") {
+				for i := uint(0); i < args.NamedChildCount(); i++ {
+					target := args.NamedChild(i)
+					if _, ok := rubyConstantPath(target, src); ok {
+						f.relation(owner, op+"s", target, src)
+					}
+				}
+			}
+		}
+	}
+	for i, count := uint(0), n.NamedChildCount(); i < count; i++ {
+		f.rubyNode(n.NamedChild(i), owner, src)
+	}
+}
+
+func (f *Facts) rustNode(n *ts.Node, src []byte) {
+	var name, receiver *ts.Node
+	kind := "call"
+	switch n.Kind() {
+	case "attribute":
+		if nodeText(n.NamedChild(0), src) == "derive" {
+			f.rustDerives(n.ChildByFieldName("arguments"), src)
+		}
+		return
+	case "impl_item":
+		for i := uint(0); i < n.ChildCount(); i++ {
+			if n.Child(i).Kind() == "!" {
+				return
+			} // Negative impls do not implement the trait.
+		}
+		f.relation(nodeText(n.ChildByFieldName("type"), src), "implements", n.ChildByFieldName("trait"), src)
+		return
+	case "macro_invocation":
+		name = n.ChildByFieldName("macro")
+		kind = "macro"
+	case "call_expression":
+		name = n.ChildByFieldName("function")
+	default:
+		return
+	}
+	if name != nil && name.Kind() == "generic_function" {
+		name = name.ChildByFieldName("function")
+	}
+	if name == nil {
+		return
+	}
+	switch name.Kind() {
+	case "scoped_identifier":
+		receiver = name.ChildByFieldName("path")
+		name = name.ChildByFieldName("name")
+	case "field_expression":
+		receiver = name.ChildByFieldName("value")
+		name = name.ChildByFieldName("field")
+	case "identifier":
+	default:
+		return
+	}
+	f.call(name, receiver, kind, src)
+}
+
+// Tree-sitter represents derive arguments as a token tree. Keep the final
+// identifier of each path, without trying to expand the macro.
+func (f *Facts) rustDerives(args *ts.Node, src []byte) {
+	if args == nil {
+		return
+	}
+	var name *ts.Node
+	for i := uint(0); i < args.ChildCount(); i++ {
+		child := args.Child(i)
+		switch child.Kind() {
+		case "identifier":
+			name = child
+		case ",", ")":
+			f.call(name, nil, "derive", src)
+			name = nil
+		}
+	}
 }

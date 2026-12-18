@@ -70,12 +70,20 @@ func ExtractWithRubyExtractor(extractor *RubyExtractor, path, language string, l
 }
 
 func (extractor *RubyExtractor) extract(path, language string, lines []string) ([]Symbol, bool) {
+	return extractor.extractIndex(path, language, lines, nil)
+}
+
+func (extractor *RubyExtractor) extractIndex(path, language string, lines []string, facts *Facts) ([]Symbol, bool) {
 	source := []byte(strings.Join(lines, "\n"))
 	tree := extractor.parser.Parse(source, nil)
 	if tree == nil {
 		return nil, false
 	}
 	defer tree.Close()
+	if facts != nil {
+		facts.Incomplete = tree.RootNode().HasError()
+		facts.rubyNode(tree.RootNode(), "", source)
+	}
 
 	var out []Symbol
 	matches := extractor.cursor.Matches(extractor.query, tree.RootNode(), source)

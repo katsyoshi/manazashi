@@ -55,7 +55,7 @@ func cmdImpact(args []string) error {
 	lang := fs.String("language", "", "language filter")
 	filter := fs.String("path", "", "path substring filter")
 	limit := fs.Int("limit", 50, "maximum candidate lines (1-10000)")
-	calls := fs.Bool("calls", false, "only Ruby and Go call syntax")
+	calls := fs.Bool("calls", false, "only Ruby, Go and Rust call syntax")
 	summary := fs.Bool("summary", false, "only show counts")
 	output := fs.String("format", "text", "text or json")
 	if err := fs.Parse(args); err != nil {
@@ -74,7 +74,7 @@ func cmdImpact(args []string) error {
 	}
 	var refs refsJSONResult
 	if *calls {
-		refs, err = loadCallResult(dbPath, fs.Arg(0), *lang, *filter, *limit+1)
+		refs, err = loadCallResult(dbPath, fs.Arg(0), nil, *lang, *filter, *limit+1)
 	} else {
 		refs, err = loadRefsResult(dbPath, fs.Arg(0), nil, *lang, *filter, true, *limit+1)
 	}
@@ -86,7 +86,7 @@ func cmdImpact(args []string) error {
 		return err
 	}
 	result.Summary.CallsOnly = *calls
-	result.Summary.IncompleteFiles = refs.incompleteFiles
+	result.Summary.IncompleteFiles = refs.IncompleteFiles
 	if format == outputFormatJSON {
 		if *summary {
 			return writeJSON(os.Stdout, result.Summary)
@@ -176,7 +176,7 @@ func writeImpactText(result impactResult, summary bool) {
 	s := result.Summary
 	fmt.Printf("%s: %d definitions, %d candidate files (%d likely tests), %d lines, %d enclosing symbols", s.Name, s.Definitions, s.CandidateFiles, s.LikelyTestFiles, s.CandidateLines, s.EnclosingSymbols)
 	if s.CallsOnly {
-		fmt.Printf(", %d call sites (Ruby/Go syntax)", s.CallSites)
+		fmt.Printf(", %d call sites (Ruby/Go/Rust syntax)", s.CallSites)
 	}
 	if s.IncompleteFiles > 0 {
 		fmt.Printf(" [%d incomplete parses]", s.IncompleteFiles)
