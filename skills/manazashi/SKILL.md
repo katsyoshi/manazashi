@@ -1,6 +1,6 @@
 ---
 name: manazashi
-description: Build and use a local SQLite index for code navigation instead of ad hoc grep/rg/find searches. Use when an AI coding agent needs to locate files, classes, functions, methods, symbols, definitions, references, source lines, code metrics, or index status across an unfamiliar repository; when repeated codebase lookup would otherwise use shell text search; or when the user asks for SQL-backed, database-backed, or indexed code search.
+description: Build and use a local SQLite index for code navigation instead of ad hoc grep/rg/find searches. Use when an AI coding agent needs to locate files, classes, functions, methods, symbols, definitions, references, source lines, code metrics, or index status across a repository or Git worktree; when repeated codebase lookup would otherwise use shell text search; or when the user asks for SQL-backed, database-backed, or indexed code search.
 ---
 
 # Manazashi
@@ -54,11 +54,23 @@ export MANAZASHI_CACHE_DIR="${MANAZASHI_CACHE_DIR:-/tmp/manazashi}"
 Do not add a per-command cache assignment when a value is already set. Resolve
 relative cache paths from `REPO_ROOT`.
 
-Do not preflight freshness: query the existing index first. If a search is
-empty, run `update --format json "$REPO_ROOT"` once and retry it, except for
-bare-filename lookups. Request initialization if no index exists; rebuild when
-diagnostics require it, and never use `update --adopt` without explicit intent.
-Use `status` or `logs` for diagnostics. Index Git-tracked files only.
+Query first without a freshness preflight. If the default index is missing,
+including in a new Git worktree, run the bundled helper once and retry the
+query. Resolve `SKILL_DIR` to the installed directory containing this file.
+
+```bash
+"$SKILL_DIR/scripts/prepare-index.sh" "$REPO_ROOT"
+```
+
+The helper adopts only a private backup from the same Git repository or
+builds a fresh index. Never adopt a sibling's DB in place. For a missing
+user-supplied `--db`, request initialization instead. If preparation fails,
+report the error. Use `status` or `logs` for diagnostics.
+
+For empty search results on an existing index, run
+`update --format json "$REPO_ROOT"` once and retry, except for bare filenames.
+Preserve any explicit `--db`. Rebuild when diagnostics require it. Index
+Git-tracked files only.
 
 Untracked files are outside the index. Read them from the live checkout and do
 not update or rebuild solely to make them searchable.
