@@ -91,6 +91,31 @@ export MANAZASHI_CACHE_DIR=/tmp/manazashi
 "$SKILL_DIR/exec/mzci" version
 ```
 
+### Preparing an index in a Git worktree
+
+Install the skill's `scripts/` directory alongside `SKILL.md`. On the first
+missing default index, the skill runs one helper. You can also run it manually.
+
+```sh
+"$SKILL_DIR/scripts/prepare-index.sh" /path/to/worktree
+```
+
+The helper uses Bash, Git with `worktree list --porcelain -z`, sqlite3 and
+the same mzci executable selection as the skill. Keep the cache setting
+consistent between preparation and queries. Project DB settings take
+precedence over cache paths. The helper prints one of three results.
+
+- `existing` leaves an existing DB untouched. Use `mzci update` for refresh.
+- `adopted` means a sibling's SQLite backup was updated for this checkout.
+- `rebuilt` means no usable seed was found and a fresh build succeeded.
+
+Preparation needs temporary space and hard-link support in the target DB
+directory. Only a finished snapshot becomes visible. Staging logs are
+discarded. Existing indexes and explicit `--db` paths stay outside this
+workflow. Run `test/prepare-index.sh ./mzci` to exercise it with a local build.
+
+### Version information
+
 `version` prints the build commit hash when available, plus schema metadata useful for compatibility checks.
 
 For agents and scripts, use JSON output:
