@@ -11,22 +11,36 @@ type Extractor struct {
 	extractors map[string]reusableExtractor
 }
 
-// NewExtractor initializes the parser-backed extractors used by the indexer.
+// NewExtractor returns an extractor that initializes each language's parser on
+// first use, since compiling a grammar's queries can cost more than parsing a
+// small repository.
 func NewExtractor() *Extractor {
-	extractor := &Extractor{extractors: map[string]reusableExtractor{}}
-	ruby := NewRubyExtractor()
-	if ruby != nil {
-		extractor.extractors["ruby"] = ruby
+	return &Extractor{extractors: map[string]reusableExtractor{}}
+}
+
+// forLanguage returns the reusable extractor for language, or nil when the
+// language has none or its parser cannot be initialized.
+func (extractor *Extractor) forLanguage(language string) reusableExtractor {
+	if reusable, ok := extractor.extractors[language]; ok {
+		return reusable
 	}
-	java := NewJavaExtractor()
-	if java != nil {
-		extractor.extractors["java"] = java
+	var reusable reusableExtractor
+	switch language {
+	case "ruby":
+		if ruby := NewRubyExtractor(); ruby != nil {
+			reusable = ruby
+		}
+	case "java":
+		if java := NewJavaExtractor(); java != nil {
+			reusable = java
+		}
+	case "rust":
+		if rust := NewRustExtractor(); rust != nil {
+			reusable = rust
+		}
 	}
-	rust := NewRustExtractor()
-	if rust != nil {
-		extractor.extractors["rust"] = rust
-	}
-	return extractor
+	extractor.extractors[language] = reusable
+	return reusable
 }
 
 // Close releases all parser-backed extractor resources.
@@ -35,7 +49,9 @@ func (extractor *Extractor) Close() {
 		return
 	}
 	for _, reusable := range extractor.extractors {
-		reusable.Close()
+		if reusable != nil {
+			reusable.Close()
+		}
 	}
 }
 
@@ -45,7 +61,7 @@ func ExtractWithExtractor(extractor *Extractor, path, language string, lines []s
 	if extractor == nil {
 		return Extract(path, language, lines)
 	}
-	if reusable, ok := extractor.extractors[language]; ok {
+	if reusable := extractor.forLanguage(language); reusable != nil {
 		symbols, ok := reusable.extract(path, language, lines)
 		if ok {
 			return symbols
