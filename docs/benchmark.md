@@ -34,6 +34,88 @@ Targets are selected from each index rather than fixed across repositories:
 - `outline` uses the file with the most symbols.
 - `show` uses the symbol nearest the middle of that file.
 
+## Rebuild refresh and Tree-sitter cost
+
+Measured on 2026-12-23 (UTC) with manazashi `ecff3c5`, schema 5, and FTS5
+enabled, against the same Rails and Rust revisions used elsewhere in this
+document. This run used a different machine from the one listed under
+[Environment](#environment): a cloud VM with four Intel Xeon 2.30 GHz vCPUs
+and 15 GiB of memory, Linux 6.18.44, SQLite 3.45.1, and Go 1.27.5. Do not
+compare its absolute times with sections measured on other machines.
+
+Both checkouts were clean. Each version was built with the same Go toolchain.
+After one warm-up rebuild per repository, versions ran in an interleaved order
+for three rounds, one process at a time.
+
+| Repository | Version | Median rebuild | Range |
+| --- | --- | ---: | ---: |
+| Rust | `2f02f58`, regular expressions for Rust | 32.48 s | 31.10–37.09 s |
+| Rust | `b3830e1`, first Tree-sitter Rust extractor | 47.79 s | 46.24–61.09 s |
+| Rust | `d47b6de`, before call indexing | 53.22 s | 47.97–54.57 s |
+| Rust | `ecff3c5`, current | 58.47 s | 54.09–66.59 s |
+| Rails | `d47b6de`, before call indexing | 8.23 s | 8.14–9.92 s |
+| Rails | `ecff3c5`, current | 10.80 s | 10.40–12.20 s |
+
+The versions differ in more than Rust extraction, and three runs on a shared
+VM vary noticeably, so small differences are not conclusive. The step from
+regular expressions to Tree-sitter for Rust is about 15 seconds, or 47%.
+
+The current indexes contain:
+
+| Repository | Indexed files | Lines | Symbols | Calls | Relations | Database |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust | 60,740 | 5,071,502 | 297,985 | 892,073 | 27,403 | 874 MiB |
+| Rails | 4,854 | 684,668 | 52,366 | 295,960 | 7,096 | 147 MiB |
+
+### Where the time goes
+
+Replacing the `sqlite3` process with one that discards its input left a median
+of 46.82 seconds for Rust and 9.44 seconds for Rails, so most of the rebuild
+time is spent in the Go process, including embedded Tree-sitter, rather than
+waiting for SQLite.
+
+The next table isolates extraction in memory over the indexed Rust and Ruby
+files, without file reads, SQL generation, or SQLite. "C API" parses the same
+sources with the same C runtime and grammars, without Go. The other rows use
+the current Go binding, and each includes the work of the row above it. Values
+are medians of three passes, or four for the C API.
+
+| Work | Rust, 37,310 files | Ruby, 3,475 files |
+| --- | ---: | ---: |
+| Parse, C API | 18.57 s | 3.07 s |
+| Parse, Go binding | 20.26 s | 4.72 s |
+| Parse and extract symbols | 26.87 s | 5.41 s |
+| Parse and extract symbols, calls, and relations | 30.73 s | 6.29 s |
+
+- For the Rust repository, parsing in the Tree-sitter C runtime is itself the
+  largest single cost. Removing binding overhead alone cannot make this
+  rebuild fast.
+- `go-tree-sitter` v0.25.0 routes every C allocation through Go. In a
+  prototype that restored the C library allocator, the median parse time was
+  14.30 seconds for Rust and 2.71 seconds for Ruby. That is below the C API
+  row measured minutes earlier, which indicates the size of the VM's timing
+  noise.
+- Files are parsed sequentially, so rebuild does not benefit from additional
+  cores.
+
+### Dirty work trees
+
+The first corpus tried in this investigation, a set of released Ruby gems, was
+staged but not committed. These are single runs.
+With 2,855 indexed dirty files, `rebuild` took 63.56 seconds, against 7.95
+seconds after committing the same files. `currentDirtyHash` performs full
+symbol extraction, and creates new extractors, for every dirty file although it
+uses only the content hash. This costs roughly 19 ms per dirty file on this
+machine. A prototype that skipped extraction took 7.78 seconds on the dirty
+tree and produced the same `vcs_dirty_hash`.
+
+The prototypes are not part of `ecff3c5`.
+
+### Rebuild target
+
+The Rust repository rebuild should take at most 10 seconds, with 1 second as
+the long-term goal. The current implementation does not meet either.
+
 ## Rails
 
 Repository snapshot:
@@ -47,7 +129,9 @@ Repository snapshot:
 
 Build measurements were refreshed on 2026-08-10 (UTC) with manazashi
 `e6d1ad2`. Ruby symbols are extracted by one embedded batch process per index
-operation, with the existing per-file extractor retained as a fallback.
+operation, with the existing per-file extractor retained as a fallback. This
+predates the embedded Tree-sitter Ruby extractor; see
+[the later refresh](#rebuild-refresh-and-tree-sitter-cost).
 
 - Full rebuild: 3.94 seconds
 - No-change incremental update: 0.04 seconds
@@ -309,6 +393,8 @@ rebuildable-index workflow, so improving Rust indexing performance is required.
 This result establishes the baseline but does not by itself identify the
 bottleneck. Profile the build phases before attributing the cost to parsing,
 symbol extraction, SQLite writes, FTS construction, or another component.
+A later phase breakdown is recorded in
+[Rebuild refresh and Tree-sitter cost](#rebuild-refresh-and-tree-sitter-cost).
 
 ### Rust Tree-sitter extraction investigation
 
