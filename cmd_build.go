@@ -405,8 +405,6 @@ func runRebuild(args []string) (resultErr error) {
 	}()
 	fts := hasFTS5()
 	ignored := cloneIgnored(options.extraIgnored)
-	extractor := codesymbols.NewExtractor()
-	defer extractor.Close()
 	writer, wait, err := sqliteWriter(tmpDB)
 	if err != nil {
 		return err
@@ -425,8 +423,10 @@ func runRebuild(args []string) (resultErr error) {
 	diagnostics := []encodingDiagnostic{}
 	nextFileID := 1
 	nextSymbolID := 1
-	err = walkGitTrackedFiles(root, ignored, options.maxBytes, func(path string, info fs.FileInfo) error {
-		index, err := scanFileIndexWithExtractor(root, path, info, options.config(), extractor)
+	walk := func(fn func(string, fs.FileInfo) error) error {
+		return walkGitTrackedFiles(root, ignored, options.maxBytes, fn)
+	}
+	err = scanOrdered(root, options.config(), walk, func(index fileIndex, err error) error {
 		if err != nil {
 			return nil
 		}
