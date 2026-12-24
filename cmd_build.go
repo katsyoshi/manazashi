@@ -9,8 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-
-	codesymbols "github.com/katsyoshi/manazashi/internal/symbols"
 )
 
 type initJSONResult struct {
@@ -405,6 +403,7 @@ func runRebuild(args []string) (resultErr error) {
 	}()
 	fts := hasFTS5()
 	ignored := cloneIgnored(options.extraIgnored)
+	scannedDirty := dirtyPathsBeforeScan(root)
 	writer, wait, err := sqliteWriter(tmpDB)
 	if err != nil {
 		return err
@@ -453,7 +452,7 @@ func runRebuild(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	writeOperationMetaSQL(writer, root, "rebuild", fts, options.config())
+	writeOperationMetaSQL(writer, root, "rebuild", fts, options.config(), scannedDirty)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
@@ -541,8 +540,45 @@ func runUpdate(args []string) (resultErr error) {
 	}
 	candidates, candidateOnly := updateCandidatePaths(root, existing, meta)
 	ignored := cloneIgnored(options.extraIgnored)
-	extractor := codesymbols.NewExtractor()
-	defer extractor.Close()
+	scannedDirty := dirtyPathsBeforeScan(root)
+	// Decide what changed from content hashes alone, so unchanged files are
+	// never parsed.
+	type changedFile struct {
+		path string
+		info fs.FileInfo
+	}
+	var changed []changedFile
+	var stalePaths []string
+	seen := map[string]bool{}
+	err = walkGitTrackedFileSet(root, ignored, options.maxBytes, candidates, func(path string, info fs.FileInfo) error {
+		source, err := readSourceFile(root, path, options.config())
+		if err != nil {
+			return nil
+		}
+		seen[source.path] = true
+		state, existed := existing[source.path]
+		if existed && state.contentHash == contentHash(source.data) {
+			return nil
+		}
+		if existed {
+			stalePaths = append(stalePaths, source.path)
+		}
+		changed = append(changed, changedFile{path, info})
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var added, updated, deleted int
+	for rel, state := range existing {
+		if seen[rel] || candidateOnly && !candidates[rel] {
+			continue
+		}
+		stalePaths = append(stalePaths, rel)
+		if state.indexStatus == indexStatusIndexed {
+			deleted++
+		}
+	}
 	writer, wait, err := sqliteWriter(db)
 	if err != nil {
 		return err
@@ -557,22 +593,35 @@ func runUpdate(args []string) (resultErr error) {
 	writeSQL(writer, ".bail on\n")
 	writeSQL(writer, ".timeout 5000\n")
 	writeSQL(writer, "begin immediate;\n")
-	seen := map[string]bool{}
-	var added, updated, deleted int
+	writeFileIndexDeleteSQL(writer, stalePaths, fts)
 	var symbolCount int
 	var transcodedCount, encodingSkippedCount int
 	diagnostics := []encodingDiagnostic{}
-	err = walkGitTrackedFileSet(root, ignored, options.maxBytes, candidates, func(path string, info fs.FileInfo) error {
-		index, err := scanFileIndexWithExtractor(root, path, info, options.config(), extractor)
-		if err != nil {
-			return nil
+	walk := func(fn func(string, fs.FileInfo) error) error {
+		for _, file := range changed {
+			if err := fn(file.path, file.info); err != nil {
+				return err
+			}
 		}
-		seen[index.path] = true
-		state, existed := existing[index.path]
-		if existed && state.contentHash == index.contentHash {
-			return nil
+		return nil
+	}
+	next := 0
+	err = scanOrdered(root, options.config(), walk, func(index fileIndex, err error) error {
+		rel, relErr := filepath.Rel(root, changed[next].path)
+		next++
+		if relErr != nil {
+			return relErr
 		}
+		state, existed := existing[filepath.ToSlash(rel)]
 		oldIndexed := existed && state.indexStatus == indexStatusIndexed
+		if err != nil {
+			// The file became unreadable after it was hashed. Its previous rows
+			// are already gone, matching a file that was unreadable at the start.
+			if oldIndexed {
+				deleted++
+			}
+			return nil
+		}
 		newIndexed := index.indexStatus == indexStatusIndexed
 		switch {
 		case !oldIndexed && newIndexed:
@@ -582,7 +631,6 @@ func runUpdate(args []string) (resultErr error) {
 		case oldIndexed && !newIndexed:
 			deleted++
 		}
-		writeFileIndexDeleteSQL(writer, index.path, fts)
 		writeFileIndexInsertSQL(writer, index, fts, 0, nil)
 		if newIndexed {
 			symbolCount += len(index.symbols)
@@ -600,19 +648,7 @@ func runUpdate(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	for rel := range existing {
-		if seen[rel] {
-			continue
-		}
-		if candidateOnly && !candidates[rel] {
-			continue
-		}
-		writeFileIndexDeleteSQL(writer, rel, fts)
-		if existing[rel].indexStatus == indexStatusIndexed {
-			deleted++
-		}
-	}
-	writeOperationMetaSQL(writer, root, "update", fts, options.config())
+	writeOperationMetaSQL(writer, root, "update", fts, options.config(), scannedDirty)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
@@ -830,7 +866,7 @@ func createEmptyIndexDB(db, root, operation string, fts bool, config buildConfig
 		}
 	}()
 	writeSchema(writer, fts)
-	writeOperationMetaSQL(writer, root, operation, fts, config)
+	writeOperationMetaSQL(writer, root, operation, fts, config, nil)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
