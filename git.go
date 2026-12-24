@@ -165,10 +165,13 @@ func walkGitTrackedFileSet(root string, ignored map[string]bool, maxBytes int64,
 	if err != nil {
 		return fmt.Errorf("git ls-files failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	previous := ""
 	for _, rel := range strings.Split(string(out), "\x00") {
-		if rel == "" {
+		// Unmerged paths are listed once per index stage, next to each other.
+		if rel == "" || rel == previous {
 			continue
 		}
+		previous = rel
 		rel = filepath.ToSlash(filepath.Clean(rel))
 		if rel == "." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) || ignoredPath(rel, ignored) {
 			continue
@@ -229,8 +232,8 @@ func updateCandidatePaths(root string, existing map[string]indexedFileState, met
 func dirtyCandidatePaths(root string) (map[string]bool, error) {
 	candidates := map[string]bool{}
 	for _, args := range [][]string{
-		{"diff", "--name-only", "-z", "--no-renames", "--", "."},
-		{"diff", "--name-only", "-z", "--no-renames", "--cached", "--", "."},
+		{"diff", "--name-only", "--relative", "-z", "--no-renames", "--", "."},
+		{"diff", "--name-only", "--relative", "-z", "--no-renames", "--cached", "--", "."},
 	} {
 		paths, err := gitNameOnly(root, args...)
 		if err != nil {
@@ -273,7 +276,7 @@ func currentDirtyHash(root string) (string, bool, error) {
 }
 
 func gitDiffNameOnly(root, oldRevision, newRevision string) ([]string, error) {
-	return gitNameOnly(root, "diff", "--name-only", "-z", "--no-renames", oldRevision, newRevision, "--", ".")
+	return gitNameOnly(root, "diff", "--name-only", "--relative", "-z", "--no-renames", oldRevision, newRevision, "--", ".")
 }
 
 func gitCommitExists(root, revision string) (bool, error) {
@@ -290,6 +293,8 @@ func gitCommitExists(root, revision string) (bool, error) {
 	return true, nil
 }
 
+// gitNameOnly returns paths relative to root, matching indexed paths. Diff
+// commands need --relative because root may be a repository subdirectory.
 func gitNameOnly(root string, args ...string) ([]string, error) {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	out, err := cmd.CombinedOutput()

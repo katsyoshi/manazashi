@@ -154,3 +154,72 @@ func TestWalkGitTrackedFileSetHandlesManyCandidates(t *testing.T) {
 		t.Fatalf("walked %d files, want %d candidates", len(got), len(candidates))
 	}
 }
+
+func commitTestRepo(t *testing.T, root, message string) {
+	t.Helper()
+	runGit(t, root, "add", "-A")
+	runGit(t, root, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-m", message)
+}
+
+func TestIndexingDuringMergeConflict(t *testing.T) {
+	requireUpdateTools(t)
+	root := t.TempDir()
+	writeTestFile(t, root, "a.rb", "def base; end\n")
+	writeTestFile(t, root, "b.rb", "def other; end\n")
+	runGit(t, root, "init", "-b", "main")
+	commitTestRepo(t, root, "initial")
+	db := filepath.Join(t.TempDir(), "index.sqlite")
+	captureRunOutput(t, []string{"rebuild", "--db", db, root})
+
+	runGit(t, root, "switch", "-c", "topic")
+	writeTestFile(t, root, "a.rb", "def topic; end\n")
+	commitTestRepo(t, root, "topic")
+	runGit(t, root, "switch", "main")
+	writeTestFile(t, root, "a.rb", "def main; end\n")
+	commitTestRepo(t, root, "main")
+	merge := exec.Command("git", "-C", root, "-c", "user.email=test@example.com", "-c", "user.name=Test", "merge", "topic")
+	if out, err := merge.CombinedOutput(); err == nil {
+		t.Fatalf("merge succeeded, want conflict: %s", out)
+	}
+	if got := runGitOutput(t, root, "ls-files", "--unmerged"); got == "" {
+		t.Fatal("merge left no unmerged index entries")
+	}
+
+	// Covers both update and rebuild while a.rb has several index stages.
+	assertUpdateMatchesRebuild(t, db, root)
+	assertSQLiteValue(t, db, "select count(*) from files;", "2")
+}
+
+func TestUpdateSubdirectoryRoot(t *testing.T) {
+	requireUpdateTools(t)
+	original := "def original; end\n"
+	for _, dirtyIndex := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dirty index %t", dirtyIndex), func(t *testing.T) {
+			repo := t.TempDir()
+			root := filepath.Join(repo, "sub")
+			if err := os.Mkdir(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, repo, "outside.rb", "def outside; end\n")
+			writeTestFile(t, root, "a.rb", original)
+			runGit(t, repo, "init")
+			commitTestRepo(t, repo, "initial")
+			if dirtyIndex {
+				writeTestFile(t, root, "a.rb", "def dirty; end\n")
+			}
+			db := filepath.Join(t.TempDir(), "index.sqlite")
+			captureRunOutput(t, []string{"rebuild", "--db", db, root})
+
+			writeTestFile(t, repo, "outside.rb", "def outside_dirty; end\n")
+			for _, contents := range []string{"def edited; end\n", original, "def committed; end\n"} {
+				writeTestFile(t, root, "a.rb", contents)
+				assertUpdateMatchesRebuild(t, db, root)
+			}
+			commitTestRepo(t, repo, "edit")
+			assertUpdateMatchesRebuild(t, db, root)
+			runGit(t, repo, "checkout", "-q", "HEAD~1")
+			assertUpdateMatchesRebuild(t, db, root)
+			assertSQLiteValue(t, db, "select group_concat(name) from symbols;", "original")
+		})
+	}
+}
