@@ -33,6 +33,10 @@ Only regular files reported by Git are candidates. Source files are read-only
 inputs. Text accepted for indexing is normalized to UTF-8; the original bytes
 remain in the checkout and are used for content hashes.
 
+Full rebuilds scan files concurrently, up to the number of available CPUs. One
+writer consumes results in Git path order, so generated rows and IDs do not
+depend on scheduling. Incremental updates scan changed files sequentially.
+
 Query commands return compact candidates or selected indexed source. They do
 not invoke an LSP, resolve types, or execute project code.
 

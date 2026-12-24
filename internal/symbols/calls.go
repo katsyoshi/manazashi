@@ -36,7 +36,7 @@ func ExtractIndex(e *Extractor, path, lang string, lines []string) ([]Symbol, Fa
 			e = NewExtractor()
 			defer e.Close()
 		}
-		switch parser := e.extractors[lang].(type) {
+		switch parser := e.forLanguage(lang).(type) {
 		case *RubyExtractor:
 			out, ok = parser.extractIndex(path, lang, lines, &facts)
 		case *RustExtractor:

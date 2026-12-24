@@ -39,31 +39,44 @@ type indexedFileState struct {
 	indexStatus string
 }
 
-func scanFileIndex(root, path string, info fs.FileInfo, config buildConfig) (fileIndex, error) {
-	return scanFileIndexWithExtractor(root, path, info, config, nil)
+type sourceFile struct {
+	path     string
+	language string
+	data     []byte
+	decoded  decodedSource
 }
 
-func scanFileIndexWithExtractor(root, path string, info fs.FileInfo, config buildConfig, extractor *codesymbols.Extractor) (fileIndex, error) {
+// readSourceFile applies the size and text checks shared by indexing and dirty
+// tree hashing, so both accept the same files.
+func readSourceFile(root, path string, config buildConfig) (sourceFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fileIndex{}, err
+		return sourceFile{}, err
 	}
 	if int64(len(data)) > config.maxBytes {
-		return fileIndex{}, errNotText
+		return sourceFile{}, errNotText
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
-		return fileIndex{}, err
+		return sourceFile{}, err
 	}
-	rel = filepath.ToSlash(rel)
 	language := detectLanguage(path)
 	decoded, err := decodeSource(data, language, config.encodingFallbacks)
 	if err != nil {
+		return sourceFile{}, err
+	}
+	return sourceFile{path: filepath.ToSlash(rel), language: language, data: data, decoded: decoded}, nil
+}
+
+func scanFileIndexWithExtractor(root, path string, info fs.FileInfo, config buildConfig, extractor *codesymbols.Extractor) (fileIndex, error) {
+	source, err := readSourceFile(root, path, config)
+	if err != nil {
 		return fileIndex{}, err
 	}
+	rel, language, decoded := source.path, source.language, source.decoded
 	index := fileIndex{
 		path: rel, language: language, extension: strings.ToLower(filepath.Ext(path)),
-		size: info.Size(), mtime: info.ModTime().Unix(), contentHash: contentHash(data),
+		size: info.Size(), mtime: info.ModTime().Unix(), contentHash: contentHash(source.data),
 		indexStatus: decoded.indexStatus, sourceEncoding: decoded.sourceEncoding,
 		encodingSource: decoded.encodingSource, transcoded: decoded.transcoded, skipReason: decoded.skipReason,
 	}
