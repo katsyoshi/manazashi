@@ -33,6 +33,9 @@ A database from another checkout or an unknown Git history is rejected by
 default. `update --adopt` permits those ownership/history cases only; it does
 not bypass schema or indexing-configuration incompatibility.
 
+See [Worktrees and branches](worktrees-and-branches.md) for the proposed
+handling of branch switches and sibling worktrees.
+
 ## Locking and readers
 
 `init`, `rebuild`, and `update` coordinate through `<index-db>.lock`. The lock
