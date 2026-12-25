@@ -3,6 +3,7 @@ package manazashi
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,7 +11,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
+
+const maxPathArguments = 1000
 
 type vcsStatus struct {
 	kind     string
@@ -19,7 +23,10 @@ type vcsStatus struct {
 	dirty    string
 }
 
-func currentVCSMeta(root string) []metaPair {
+// currentVCSMeta describes the work tree after indexing. scannedDirty lists
+// paths that were dirty before the scan; recording them as well means a file
+// that was reverted while it was being indexed is checked again next time.
+func currentVCSMeta(root string, scannedDirty []string) []metaPair {
 	status, ok := currentVCSStatus(root)
 	if !ok {
 		return nil
@@ -43,7 +50,64 @@ func currentVCSMeta(root string) []metaPair {
 			pairs = append(pairs, metaPair{"vcs_dirty_hash", dirtyHash})
 		}
 	}
+	pairs = append(pairs, metaPair{"vcs_dirty_paths", encodeDirtyPaths(root, scannedDirty)})
 	return pairs
+}
+
+// unknownDirtyPaths replaces any previous list and is deliberately not JSON, so
+// the next update falls back to checking every tracked file.
+const unknownDirtyPaths = "unknown"
+
+func encodeDirtyPaths(root string, scannedDirty []string) string {
+	dirty, err := dirtyCandidatePaths(root)
+	if err != nil {
+		return unknownDirtyPaths
+	}
+	for _, path := range scannedDirty {
+		dirty[path] = true
+	}
+	paths := make([]string, 0, len(dirty))
+	for path := range dirty {
+		// JSON would silently rewrite a path that is not valid UTF-8.
+		if !utf8.ValidString(path) {
+			return unknownDirtyPaths
+		}
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	data, err := json.Marshal(paths)
+	if err != nil {
+		return unknownDirtyPaths
+	}
+	return string(data)
+}
+
+// indexedDirtyPaths returns paths whose indexed contents may differ from the
+// indexed revision. It reports false when the index does not record them.
+func indexedDirtyPaths(meta map[string]string) ([]string, bool) {
+	value, ok := meta["vcs_dirty_paths"]
+	if !ok {
+		return nil, meta["vcs_dirty"] == boolText(false)
+	}
+	var paths []string
+	if err := json.Unmarshal([]byte(value), &paths); err != nil {
+		return nil, false
+	}
+	return paths, true
+}
+
+// dirtyPathsBeforeScan is best effort: the list recorded after indexing still
+// covers the usual case.
+func dirtyPathsBeforeScan(root string) []string {
+	dirty, err := dirtyCandidatePaths(root)
+	if err != nil {
+		return nil
+	}
+	paths := make([]string, 0, len(dirty))
+	for path := range dirty {
+		paths = append(paths, path)
+	}
+	return paths
 }
 
 func currentVCSStatus(root string) (vcsStatus, bool) {
@@ -81,15 +145,17 @@ func walkGitTrackedFileSet(root string, ignored map[string]bool, maxBytes int64,
 		return err
 	}
 	args := []string{"-C", root, "ls-files", "-z", "--"}
-	if candidates == nil {
+	if candidates != nil && len(candidates) == 0 {
+		return nil
+	}
+	// A branch switch can change more paths than fit on a command line.
+	filter := len(candidates) > maxPathArguments
+	if candidates == nil || filter {
 		args = append(args, ".")
 	} else {
 		paths := make([]string, 0, len(candidates))
 		for path := range candidates {
 			paths = append(paths, path)
-		}
-		if len(paths) == 0 {
-			return nil
 		}
 		sort.Strings(paths)
 		args = append(args, paths...)
@@ -99,12 +165,18 @@ func walkGitTrackedFileSet(root string, ignored map[string]bool, maxBytes int64,
 	if err != nil {
 		return fmt.Errorf("git ls-files failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
+	previous := ""
 	for _, rel := range strings.Split(string(out), "\x00") {
-		if rel == "" {
+		// Unmerged paths are listed once per index stage, next to each other.
+		if rel == "" || rel == previous {
 			continue
 		}
+		previous = rel
 		rel = filepath.ToSlash(filepath.Clean(rel))
 		if rel == "." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) || ignoredPath(rel, ignored) {
+			continue
+		}
+		if filter && !candidates[rel] {
 			continue
 		}
 		if binaryExts[strings.ToLower(filepath.Ext(rel))] {
@@ -123,7 +195,11 @@ func walkGitTrackedFileSet(root string, ignored map[string]bool, maxBytes int64,
 }
 
 func updateCandidatePaths(root string, existing map[string]indexedFileState, meta map[string]string) (map[string]bool, bool) {
-	if len(existing) == 0 || meta["vcs_dirty"] != boolText(false) || meta["vcs_revision"] == "" {
+	if len(existing) == 0 || meta["vcs_revision"] == "" {
+		return nil, false
+	}
+	indexedDirty, ok := indexedDirtyPaths(meta)
+	if !ok {
 		return nil, false
 	}
 	current, ok := currentVCSStatus(root)
@@ -131,6 +207,9 @@ func updateCandidatePaths(root string, existing map[string]indexedFileState, met
 		return nil, false
 	}
 	candidates := map[string]bool{}
+	for _, path := range indexedDirty {
+		candidates[path] = true
+	}
 	if current.revision != meta["vcs_revision"] {
 		paths, err := gitDiffNameOnly(root, meta["vcs_revision"], current.revision)
 		if err != nil {
@@ -153,8 +232,8 @@ func updateCandidatePaths(root string, existing map[string]indexedFileState, met
 func dirtyCandidatePaths(root string) (map[string]bool, error) {
 	candidates := map[string]bool{}
 	for _, args := range [][]string{
-		{"diff", "--name-only", "-z", "--no-renames", "--", "."},
-		{"diff", "--name-only", "-z", "--no-renames", "--cached", "--", "."},
+		{"diff", "--name-only", "--relative", "-z", "--no-renames", "--", "."},
+		{"diff", "--name-only", "--relative", "-z", "--no-renames", "--cached", "--", "."},
 	} {
 		paths, err := gitNameOnly(root, args...)
 		if err != nil {
@@ -197,7 +276,7 @@ func currentDirtyHash(root string) (string, bool, error) {
 }
 
 func gitDiffNameOnly(root, oldRevision, newRevision string) ([]string, error) {
-	return gitNameOnly(root, "diff", "--name-only", "-z", "--no-renames", oldRevision, newRevision, "--", ".")
+	return gitNameOnly(root, "diff", "--name-only", "--relative", "-z", "--no-renames", oldRevision, newRevision, "--", ".")
 }
 
 func gitCommitExists(root, revision string) (bool, error) {
@@ -214,6 +293,8 @@ func gitCommitExists(root, revision string) (bool, error) {
 	return true, nil
 }
 
+// gitNameOnly returns paths relative to root, matching indexed paths. Diff
+// commands need --relative because root may be a repository subdirectory.
 func gitNameOnly(root string, args ...string) ([]string, error) {
 	cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
 	out, err := cmd.CombinedOutput()

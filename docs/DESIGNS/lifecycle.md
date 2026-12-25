@@ -16,6 +16,13 @@ refresh:
 changes. `update` is the normal refresh path after source changes. Renames are
 represented as deletion plus addition.
 
+`update` checks only files that may differ from the index: paths changed between
+the indexed and current revisions, paths dirty now, and paths dirty when the
+index was last written (`vcs_dirty_paths` in `meta`). The last group is needed
+because a reverted file is clean in Git while the index still holds its dirty
+contents. When that list is missing or unusable, `update` compares the content
+hash of every tracked file instead.
+
 ## Update compatibility
 
 Before modifying an existing database, `update` compares stored metadata with

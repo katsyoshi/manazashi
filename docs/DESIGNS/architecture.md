@@ -35,7 +35,8 @@ remain in the checkout and are used for content hashes.
 
 Full rebuilds scan files concurrently, up to the number of available CPUs. One
 writer consumes results in Git path order, so generated rows and IDs do not
-depend on scheduling. Incremental updates scan changed files sequentially.
+depend on scheduling. Incremental updates compare content hashes first, then
+scan only changed files through the same concurrent path.
 
 Query commands return compact candidates or selected indexed source. They do
 not invoke an LSP, resolve types, or execute project code.

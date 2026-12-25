@@ -92,12 +92,22 @@ func scanFileIndexWithExtractor(root, path string, info fs.FileInfo, config buil
 	return index, nil
 }
 
-func writeFileIndexDeleteSQL(w io.Writer, path string, fts bool) {
-	quotedPath := quote(path)
-	if fts {
-		writeSQL(w, "%s\n", formatEmbeddedSQL("file_index_delete_fts.sql", quotedPath, quotedPath))
+// writeFileIndexDeleteSQL removes every row of the given files. FTS5 tables
+// have no index on path, so deleting all files together scans them once instead
+// of once per file.
+func writeFileIndexDeleteSQL(w io.Writer, paths []string, fts bool) {
+	if len(paths) == 0 {
+		return
 	}
-	writeSQL(w, "%s\n", formatEmbeddedSQL("file_index_delete.sql", quotedPath))
+	writeSQL(w, "create temp table stale_paths(path text primary key) without rowid;\n")
+	for _, path := range paths {
+		writeSQL(w, "insert or ignore into stale_paths(path) values(%s);\n", quote(path))
+	}
+	if fts {
+		writeSQL(w, "%s\n", mustEmbeddedSQL("file_index_delete_fts.sql"))
+	}
+	writeSQL(w, "%s\n", mustEmbeddedSQL("file_index_delete.sql"))
+	writeSQL(w, "drop table temp.stale_paths;\n")
 }
 
 func writeFileIndexInsertSQL(w io.Writer, index fileIndex, fts bool, fileID int, symbolID *int) {
