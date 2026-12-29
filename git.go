@@ -23,37 +23,73 @@ type vcsStatus struct {
 	dirty    string
 }
 
-// currentVCSMeta describes the work tree after indexing. scannedDirty lists
-// paths that were dirty before the scan; recording them as well means a file
-// that was reverted while it was being indexed is checked again next time.
-func currentVCSMeta(root string, scannedDirty []string) []metaPair {
+// scanStart is the Git state read before any file is scanned. Indexed contents
+// are described relative to it because HEAD can move while files are read.
+type scanStart struct {
+	revision string
+	ref      string
+	dirty    []string
+}
+
+func beginScan(root string) scanStart {
+	start := scanStart{}
+	start.revision, start.ref = currentHead(root)
+	// Best effort: the paths recorded after indexing still cover the usual case.
+	if dirty, err := dirtyCandidatePaths(root); err == nil {
+		for path := range dirty {
+			start.dirty = append(start.dirty, path)
+		}
+	}
+	return start
+}
+
+// unknownDirtyHash matches no work tree, so status reports the index as stale.
+const unknownDirtyHash = "unknown"
+
+// currentVCSMeta describes the work tree that was just indexed. Paths that were
+// dirty before the scan are recorded as well, so a file that was reverted while
+// it was being indexed is checked again next time.
+func currentVCSMeta(root string, start scanStart) []metaPair {
 	status, ok := currentVCSStatus(root)
 	if !ok {
 		return nil
 	}
-	pairs := []metaPair{{"vcs_kind", status.kind}}
-	if status.revision != "" {
-		pairs = append(pairs,
-			metaPair{"vcs_revision", status.revision},
-			metaPair{"vcs_head", status.revision},
-		)
-	}
-	if status.ref != "" {
-		pairs = append(pairs,
-			metaPair{"vcs_ref", status.ref},
-			metaPair{"vcs_branch", status.ref},
-		)
-	}
-	indexedHash := ""
+	dirtyHash := ""
 	if status.dirty != "" {
-		pairs = append(pairs, metaPair{"vcs_dirty", status.dirty})
-		if dirtyHash, ok, err := currentDirtyHash(root); err == nil && ok && dirtyHash != "" {
-			indexedHash = dirtyHash
+		if hash, ok, err := currentDirtyHash(root); err == nil && ok {
+			dirtyHash = hash
+		}
+	}
+	indexed := vcsStatus{kind: status.kind, revision: start.revision, ref: start.ref, dirty: status.dirty}
+	dirtyPaths := encodeDirtyPaths(root, indexed, dirtyHash, start.dirty)
+	// Read HEAD last so the values above are covered by the comparison.
+	if revision, _ := currentHead(root); revision != start.revision {
+		// Files may come from either revision. Record the index as dirty, which
+		// also makes older versions check every tracked file.
+		indexed.dirty = boolText(true)
+		dirtyHash = unknownDirtyHash
+		dirtyPaths = unknownDirtyPaths
+	}
+	pairs := []metaPair{{"vcs_kind", indexed.kind}}
+	if indexed.revision != "" {
+		pairs = append(pairs,
+			metaPair{"vcs_revision", indexed.revision},
+			metaPair{"vcs_head", indexed.revision},
+		)
+	}
+	if indexed.ref != "" {
+		pairs = append(pairs,
+			metaPair{"vcs_ref", indexed.ref},
+			metaPair{"vcs_branch", indexed.ref},
+		)
+	}
+	if indexed.dirty != "" {
+		pairs = append(pairs, metaPair{"vcs_dirty", indexed.dirty})
+		if dirtyHash != "" {
 			pairs = append(pairs, metaPair{"vcs_dirty_hash", dirtyHash})
 		}
 	}
-	pairs = append(pairs, metaPair{"vcs_dirty_paths", encodeDirtyPaths(root, status, indexedHash, scannedDirty)})
-	return pairs
+	return append(pairs, metaPair{"vcs_dirty_paths", dirtyPaths})
 }
 
 // dirtyPathsRecord is stored as vcs_dirty_paths. Versions that do not know the
@@ -121,18 +157,16 @@ func indexedDirtyPaths(meta map[string]string) ([]string, bool) {
 	return record.Paths, true
 }
 
-// dirtyPathsBeforeScan is best effort: the list recorded after indexing still
-// covers the usual case.
-func dirtyPathsBeforeScan(root string) []string {
-	dirty, err := dirtyCandidatePaths(root)
-	if err != nil {
-		return nil
+// currentHead returns the revision and branch. Either is empty when it does not
+// exist, such as the branch of a detached HEAD.
+func currentHead(root string) (revision, ref string) {
+	if out, err := gitOutput(root, "rev-parse", "--verify", "HEAD"); err == nil {
+		revision = out
 	}
-	paths := make([]string, 0, len(dirty))
-	for path := range dirty {
-		paths = append(paths, path)
+	if out, err := gitOutput(root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		ref = out
 	}
-	return paths
+	return revision, ref
 }
 
 func currentVCSStatus(root string) (vcsStatus, bool) {
@@ -140,12 +174,7 @@ func currentVCSStatus(root string) (vcsStatus, bool) {
 		return vcsStatus{}, false
 	}
 	status := vcsStatus{kind: "git"}
-	if revision, err := gitOutput(root, "rev-parse", "--verify", "HEAD"); err == nil {
-		status.revision = revision
-	}
-	if ref, err := gitOutput(root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		status.ref = ref
-	}
+	status.revision, status.ref = currentHead(root)
 	if out, err := gitOutput(root, "status", "--porcelain", "--untracked-files=no"); err == nil {
 		status.dirty = boolText(out != "")
 	}
@@ -221,24 +250,20 @@ func walkGitTrackedFileSet(root string, ignored map[string]bool, maxBytes int64,
 	return nil
 }
 
-func updateCandidatePaths(root string, existing map[string]indexedFileState, meta map[string]string) (map[string]bool, bool) {
-	if len(existing) == 0 || meta["vcs_revision"] == "" {
+func updateCandidatePaths(root string, existing map[string]indexedFileState, meta map[string]string, start scanStart) (map[string]bool, bool) {
+	if len(existing) == 0 || meta["vcs_revision"] == "" || start.revision == "" {
 		return nil, false
 	}
 	indexedDirty, ok := indexedDirtyPaths(meta)
 	if !ok {
 		return nil, false
 	}
-	current, ok := currentVCSStatus(root)
-	if !ok || current.revision == "" {
-		return nil, false
-	}
 	candidates := map[string]bool{}
 	for _, path := range indexedDirty {
 		candidates[path] = true
 	}
-	if current.revision != meta["vcs_revision"] {
-		paths, err := gitDiffNameOnly(root, meta["vcs_revision"], current.revision)
+	if start.revision != meta["vcs_revision"] {
+		paths, err := gitDiffNameOnly(root, meta["vcs_revision"], start.revision)
 		if err != nil {
 			return nil, false
 		}

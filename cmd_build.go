@@ -403,7 +403,7 @@ func runRebuild(args []string) (resultErr error) {
 	}()
 	fts := hasFTS5()
 	ignored := cloneIgnored(options.extraIgnored)
-	scannedDirty := dirtyPathsBeforeScan(root)
+	start := beginScan(root)
 	writer, wait, err := sqliteWriter(tmpDB)
 	if err != nil {
 		return err
@@ -452,7 +452,7 @@ func runRebuild(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	writeOperationMetaSQL(writer, root, "rebuild", fts, options.config(), scannedDirty)
+	writeOperationMetaSQL(writer, root, "rebuild", fts, options.config(), start)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
@@ -538,9 +538,9 @@ func runUpdate(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	candidates, candidateOnly := updateCandidatePaths(root, existing, meta)
+	start := beginScan(root)
+	candidates, candidateOnly := updateCandidatePaths(root, existing, meta, start)
 	ignored := cloneIgnored(options.extraIgnored)
-	scannedDirty := dirtyPathsBeforeScan(root)
 	// Decide what changed from content hashes alone, so unchanged files are
 	// never parsed.
 	type changedFile struct {
@@ -648,7 +648,7 @@ func runUpdate(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	writeOperationMetaSQL(writer, root, "update", fts, options.config(), scannedDirty)
+	writeOperationMetaSQL(writer, root, "update", fts, options.config(), start)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
@@ -866,7 +866,7 @@ func createEmptyIndexDB(db, root, operation string, fts bool, config buildConfig
 		}
 	}()
 	writeSchema(writer, fts)
-	writeOperationMetaSQL(writer, root, operation, fts, config, nil)
+	writeOperationMetaSQL(writer, root, operation, fts, config, beginScan(root))
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err

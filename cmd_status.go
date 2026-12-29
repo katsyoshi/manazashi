@@ -389,7 +389,8 @@ func currentIndexStale(root string, meta map[string]string, status vcsStatus, in
 		return true, true, nil
 	}
 	if status.dirty != boolText(true) {
-		return false, true, nil
+		// A clean work tree no longer matches contents indexed while dirty.
+		return meta["vcs_dirty"] == boolText(true), true, nil
 	}
 	if meta["vcs_dirty"] != boolText(true) {
 		return true, true, nil

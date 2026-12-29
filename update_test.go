@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -222,7 +224,7 @@ func TestUpdateCandidatesAfterDirtyIndex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.meta["vcs_revision"] = head
-			got, known := updateCandidatePaths(root, existing, tt.meta)
+			got, known := updateCandidatePaths(root, existing, tt.meta, beginScan(root))
 			if known != tt.known || !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("candidates = %v, %v, want %v, %v", got, known, tt.want, tt.known)
 			}
@@ -321,4 +323,109 @@ func TestUpdateSubdirectoryRoot(t *testing.T) {
 			assertSQLiteValue(t, db, "select group_concat(name) from symbols;", "original")
 		})
 	}
+}
+
+// changeDuringScan runs change while the given transcoding call is in progress.
+// The caller has already read the file at that point, so the scan continues
+// with its previous contents.
+func changeDuringScan(t *testing.T, call int, change func()) {
+	t.Helper()
+	original := iconvTranscode
+	t.Cleanup(func() { iconvTranscode = original })
+	var mu sync.Mutex
+	calls := 0
+	iconvTranscode = func(data []byte, encoding string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if calls++; calls == call {
+			change()
+		}
+		return string(data), nil
+	}
+}
+
+func assertIndexStale(t *testing.T, db, root, want string) {
+	t.Helper()
+	out := captureRunOutput(t, []string{"status", "--db", db, "--root", root})
+	if !strings.Contains(out, "index_stale\t"+want) {
+		t.Fatalf("status output = %q, want index_stale %s", out, want)
+	}
+}
+
+func TestRevisionChangeDuringIndexing(t *testing.T) {
+	requireUpdateTools(t)
+	contents := func(name string) string { return "# coding: EUC-JP\ndef " + name + "; end\n" }
+	setup := func(t *testing.T) (string, string) {
+		root := t.TempDir()
+		writeTestFile(t, root, "a.rb", contents("original"))
+		writeTestFile(t, root, "b.rb", "def b; end\n")
+		runGit(t, root, "init")
+		commitTestRepo(t, root, "initial")
+		return root, filepath.Join(t.TempDir(), "index.sqlite")
+	}
+	commitEdit := func(t *testing.T, root string) func() {
+		return func() {
+			// Runs on a scan worker, which must not call t.Fatal.
+			if err := os.WriteFile(filepath.Join(root, "a.rb"), []byte(contents("committed")), 0o644); err != nil {
+				t.Error(err)
+			}
+			commit := exec.Command("git", "-C", root, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-am", "during indexing")
+			if out, err := commit.CombinedOutput(); err != nil {
+				t.Errorf("commit during indexing: %v: %s", err, out)
+			}
+		}
+	}
+
+	t.Run("rebuild", func(t *testing.T) {
+		root, db := setup(t)
+		changeDuringScan(t, 1, commitEdit(t, root))
+		captureRunOutput(t, []string{"rebuild", "--db", db, root})
+		assertSQLiteValue(t, db, "select name from symbols where path = 'a.rb';", "original")
+		assertIndexStale(t, db, root, "yes")
+		assertUpdateMatchesRebuild(t, db, root)
+		assertIndexStale(t, db, root, "no")
+	})
+	t.Run("update", func(t *testing.T) {
+		root, db := setup(t)
+		changeDuringScan(t, 0, nil)
+		captureRunOutput(t, []string{"rebuild", "--db", db, root})
+		writeTestFile(t, root, "a.rb", contents("dirty"))
+		// The first call hashes the file and the second one indexes it.
+		changeDuringScan(t, 2, commitEdit(t, root))
+		captureRunOutput(t, []string{"update", "--db", db, root})
+		assertSQLiteValue(t, db, "select name from symbols where path = 'a.rb';", "dirty")
+		assertIndexStale(t, db, root, "yes")
+		assertUpdateMatchesRebuild(t, db, root)
+		assertIndexStale(t, db, root, "no")
+	})
+	t.Run("return to the first revision", func(t *testing.T) {
+		root, db := setup(t)
+		changeDuringScan(t, 0, nil)
+		captureRunOutput(t, []string{"rebuild", "--db", db, root})
+		writeTestFile(t, root, "a.rb", contents("dirty"))
+		// The commit lands before indexing reads the file again.
+		changeDuringScan(t, 1, commitEdit(t, root))
+		captureRunOutput(t, []string{"update", "--db", db, root})
+		runGit(t, root, "checkout", "-q", "HEAD~1")
+		assertSQLiteValue(t, db, "select name from symbols where path = 'a.rb';", "committed")
+		assertIndexStale(t, db, root, "yes")
+		assertUpdateMatchesRebuild(t, db, root)
+		assertIndexStale(t, db, root, "no")
+	})
+}
+
+func TestStatusReportsRevertedDirtyIndexAsStale(t *testing.T) {
+	requireUpdateTools(t)
+	root := t.TempDir()
+	writeTestFile(t, root, "a.rb", "def original; end\n")
+	runGit(t, root, "init")
+	commitTestRepo(t, root, "initial")
+	writeTestFile(t, root, "a.rb", "def dirty; end\n")
+	db := filepath.Join(t.TempDir(), "index.sqlite")
+	captureRunOutput(t, []string{"rebuild", "--db", db, root})
+	assertIndexStale(t, db, root, "no")
+	writeTestFile(t, root, "a.rb", "def original; end\n")
+	assertIndexStale(t, db, root, "yes")
+	assertUpdateMatchesRebuild(t, db, root)
+	assertIndexStale(t, db, root, "no")
 }
