@@ -180,9 +180,9 @@ Reconsider one database per repository if concurrent worktrees of large
 repositories make storage a practical problem. The Rust repository's index is
 about 900 MB, so ten worktrees would need about 9 GB.
 
-The project directory gives such a database a natural location. The change should
-be designed together with the decision about how much source
-text the database stores, because both change the schema and require a rebuild.
+The project directory gives such a database a natural location. The change
+should be designed together with the decision about how much source text the
+database stores, because both change the schema and require a rebuild.
 
 ## Non-goals
 
@@ -195,12 +195,11 @@ text the database stores, because both change the schema and require a rebuild.
 
 - Whether `prepare` is the right name, and whether `update` should instead
   create a missing index itself.
+- When the fallback to the flat path can be removed.
 - Whether the staleness warning should be on by default, and how callers that
   treat any stderr output as failure should disable it.
 - Whether `update` should switch to a full rebuild when most files changed.
-- Whether databases of deleted worktrees need a cleanup command. The project
-  directory makes them possible to find.
-- When the fallback to the flat path can be removed.
+- Whether databases of deleted worktrees need a cleanup command.
 - Whether metadata should record the revision read before scanning. It is
   currently read afterwards, so a commit or branch switch during indexing can
   label older contents with a newer revision.
