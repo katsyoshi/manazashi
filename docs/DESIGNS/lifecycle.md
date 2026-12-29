@@ -20,8 +20,10 @@ represented as deletion plus addition.
 the indexed and current revisions, paths dirty now, and paths dirty when the
 index was last written (`vcs_dirty_paths` in `meta`). The last group is needed
 because a reverted file is clean in Git while the index still holds its dirty
-contents. When that list is missing or unusable, `update` compares the content
-hash of every tracked file instead.
+contents. The list also records the revision, dirty state, and dirty hash it
+describes, because an older version can update the index without refreshing the
+list. When the list is missing, unusable, or does not match the other metadata,
+`update` compares the content hash of every tracked file instead.
 
 ## Update compatibility
 
