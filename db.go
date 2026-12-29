@@ -160,7 +160,7 @@ func defaultBuildConfig() buildConfig {
 	}
 }
 
-func writeOperationMetaSQL(w io.Writer, root, operation string, fts bool, config buildConfig, scannedDirty []string) {
+func writeOperationMetaSQL(w io.Writer, root, operation string, fts bool, config buildConfig, start scanStart) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	pairs := []metaPair{
 		{"schema_version", schemaVersion},
@@ -175,7 +175,7 @@ func writeOperationMetaSQL(w io.Writer, root, operation string, fts bool, config
 		{"updated_at", now},
 		{"last_operation", operation},
 	}
-	pairs = append(pairs, currentVCSMeta(root, scannedDirty)...)
+	pairs = append(pairs, currentVCSMeta(root, start)...)
 	for _, pair := range pairs {
 		if pair.value == "" {
 			continue

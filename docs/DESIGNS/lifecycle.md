@@ -25,6 +25,12 @@ describes, because an older version can update the index without refreshing the
 list. When the list is missing, unusable, or does not match the other metadata,
 `update` compares the content hash of every tracked file instead.
 
+Metadata describes the revision read before scanning. If HEAD moved by the time
+indexing finishes, files may come from either revision. The index is then
+recorded as dirty with an unknown dirty hash, so `status` reports it as stale
+and the next `update` checks every tracked file. A HEAD that moves away and
+returns to the same revision within one operation is not detected.
+
 ## Update compatibility
 
 Before modifying an existing database, `update` compares stored metadata with

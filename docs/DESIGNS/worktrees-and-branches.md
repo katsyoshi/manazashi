@@ -138,6 +138,3 @@ text the database stores, because both change the schema and require a rebuild.
 - Whether `update` should switch to a full rebuild when most files changed.
 - How to report worktrees that share one configured database path.
 - Whether databases of deleted worktrees need a cleanup command.
-- Whether metadata should record the revision read before scanning. It is
-  currently read afterwards, so a commit or branch switch during indexing can
-  label older contents with a newer revision.
