@@ -52,15 +52,15 @@ for three rounds, one process at a time.
 | Rust | `2f02f58`, regular expressions for Rust | 32.48 s | 31.10–37.09 s |
 | Rust | `b3830e1`, first Tree-sitter Rust extractor | 47.79 s | 46.24–61.09 s |
 | Rust | `d47b6de`, before call indexing | 53.22 s | 47.97–54.57 s |
-| Rust | `ecff3c5`, current | 58.47 s | 54.09–66.59 s |
+| Rust | `ecff3c5`, before concurrent scanning | 58.47 s | 54.09–66.59 s |
 | Rails | `d47b6de`, before call indexing | 8.23 s | 8.14–9.92 s |
-| Rails | `ecff3c5`, current | 10.80 s | 10.40–12.20 s |
+| Rails | `ecff3c5`, before concurrent scanning | 10.80 s | 10.40–12.20 s |
 
 The versions differ in more than Rust extraction, and three runs on a shared
 VM vary noticeably, so small differences are not conclusive. The step from
 regular expressions to Tree-sitter for Rust is about 15 seconds, or 47%.
 
-The current indexes contain:
+The indexes built by `ecff3c5` contain:
 
 | Repository | Indexed files | Lines | Symbols | Calls | Relations | Database |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -68,6 +68,9 @@ The current indexes contain:
 | Rails | 4,854 | 684,668 | 52,366 | 295,960 | 7,096 | 147 MiB |
 
 ### Where the time goes
+
+This breakdown describes `ecff3c5`. See
+[Later improvements](#later-improvements) for what changed afterwards.
 
 Replacing the `sqlite3` process with one that discards its input left a median
 of 46.82 seconds for Rust and 9.44 seconds for Rails, so most of the rebuild
@@ -77,7 +80,7 @@ waiting for SQLite.
 The next table isolates extraction in memory over the indexed Rust and Ruby
 files, without file reads, SQL generation, or SQLite. "C API" parses the same
 sources with the same C runtime and grammars, without Go. The other rows use
-the current Go binding, and each includes the work of the row above it. Values
+the Go binding as used by `ecff3c5`, and each includes the work of the row above it. Values
 are medians of three passes, or four for the C API.
 
 | Work | Rust, 37,310 files | Ruby, 3,475 files |
@@ -95,7 +98,7 @@ are medians of three passes, or four for the C API.
   14.30 seconds for Rust and 2.71 seconds for Ruby. That is below the C API
   row measured minutes earlier, which indicates the size of the VM's timing
   noise.
-- Files are parsed sequentially, so rebuild does not benefit from additional
+- Files were parsed sequentially, so rebuild did not benefit from additional
   cores.
 
 ### Dirty work trees
@@ -103,18 +106,60 @@ are medians of three passes, or four for the C API.
 The first corpus tried in this investigation, a set of released Ruby gems, was
 staged but not committed. These are single runs.
 With 2,855 indexed dirty files, `rebuild` took 63.56 seconds, against 7.95
-seconds after committing the same files. `currentDirtyHash` performs full
-symbol extraction, and creates new extractors, for every dirty file although it
-uses only the content hash. This costs roughly 19 ms per dirty file on this
+seconds after committing the same files. `currentDirtyHash` performed full
+symbol extraction, and created new extractors, for every dirty file although it
+used only the content hash. This cost roughly 19 ms per dirty file on this
 machine. A prototype that skipped extraction took 7.78 seconds on the dirty
 tree and produced the same `vcs_dirty_hash`.
 
-The prototypes are not part of `ecff3c5`.
+The prototypes are not part of `ecff3c5`. Both changes were merged later, as
+described below.
+
+### Later improvements
+
+Measured on 2026-12-23 and 2026-12-24 (UTC) on the same VM and repository
+revisions.
+
+[Pull request #9](https://github.com/katsyoshi/manazashi/pull/9) scans files
+concurrently during rebuild, restores the C allocator for Tree-sitter, and
+hashes dirty files without parsing them. Rust and Rails values are medians of
+three interleaved runs, and the baseline was measured again in the same
+session. The dirty corpus values are single runs with 300 dirty Ruby files among
+2,855 indexed files.
+
+| Full rebuild | `ecff3c5` | After #9 |
+| --- | ---: | ---: |
+| Rust | 55.15 s | 40.00 s |
+| Rails | 10.72 s | 6.98 s |
+| Ruby gem corpus, 300 dirty files | 13.85 s | 5.15 s |
+
+The indexed rows were identical for Rust and Rails. Peak memory of the `mzci`
+process on Rust rose from 104 MiB to 151 MiB with four workers.
+
+[Pull request #10](https://github.com/katsyoshi/manazashi/pull/10) keeps
+`update` incremental after an index is written from a dirty work tree. Before
+it, each such update read and parsed every tracked file. Rust values before the
+change are single runs, except the one-file case, which is two runs. Other
+values are medians of three runs. These were measured at `4e16161`, before the
+review fixes in the same pull request.
+
+| Incremental update | After #9 | After #10 |
+| --- | ---: | ---: |
+| Rust, no change after a dirty update | 30.71 s | 0.46 s |
+| Rust, 1 file changed after a dirty update | 23.6 s | 0.49 s |
+| Rust, 10 files changed after a dirty update | 26.16 s | 0.68 s |
+| Rust, 100 files changed after a dirty update | 36.30 s | 1.62 s |
+| Rails, switch back 100 commits, 264 files changed | 9.47 s | 2.79 s |
+
+These timings use a warm filesystem cache. After dropping the cache, a
+one-file Rust update took 4.23 seconds in a single run.
 
 ### Rebuild target
 
 The Rust repository rebuild should take at most 10 seconds, with 1 second as
-the long-term goal. The current implementation does not meet either.
+the long-term goal. On this VM, neither `ecff3c5` nor the version after #9 meets
+the 10-second target. The later version has not been measured on the machine
+listed under [Environment](#environment).
 
 ## Rails
 
