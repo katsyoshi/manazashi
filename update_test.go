@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -65,6 +66,96 @@ func assertUpdateMatchesRebuild(t *testing.T, db, root string) {
 	}
 }
 
+func assertDirtyPaths(t *testing.T, db string, want ...string) {
+	t.Helper()
+	meta, err := loadMeta(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, known := indexedDirtyPaths(meta)
+	if !known || len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
+		t.Fatalf("indexed dirty paths = %q, %v, want %q", got, known, want)
+	}
+}
+
+// updateWithoutDirtyPaths leaves vcs_dirty_paths as it was, like a version that
+// does not know the key.
+func updateWithoutDirtyPaths(t *testing.T, db, root string) {
+	t.Helper()
+	meta, err := loadMeta(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureRunOutput(t, []string{"update", "--db", db, root})
+	query := "update meta set value = " + quote(meta["vcs_dirty_paths"]) + " where key = 'vcs_dirty_paths';"
+	if out, err := exec.Command("sqlite3", "-batch", db, query).CombinedOutput(); err != nil {
+		t.Fatalf("restore dirty paths: %v: %s", err, out)
+	}
+}
+
+func TestUpdateIgnoresDirtyPathsFromEarlierState(t *testing.T) {
+	requireUpdateTools(t)
+	const original, edited = "def original; end\n", "def edited; end\n"
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, db, root string)
+	}{
+		{"recorded while clean", func(t *testing.T, db, root string) {
+			captureRunOutput(t, []string{"rebuild", "--db", db, root})
+		}},
+		{"recorded while another file was dirty", func(t *testing.T, db, root string) {
+			writeTestFile(t, root, "b.rb", edited)
+			captureRunOutput(t, []string{"rebuild", "--db", db, root})
+		}},
+		{"recorded while clean after the same edit", func(t *testing.T, db, root string) {
+			writeTestFile(t, root, "a.rb", edited)
+			captureRunOutput(t, []string{"rebuild", "--db", db, root})
+			writeTestFile(t, root, "a.rb", original)
+			captureRunOutput(t, []string{"update", "--db", db, root})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, "a.rb", original)
+			writeTestFile(t, root, "b.rb", original)
+			runGit(t, root, "init")
+			commitTestRepo(t, root, "initial")
+			db := filepath.Join(t.TempDir(), "index.sqlite")
+			tt.setup(t, db, root)
+
+			writeTestFile(t, root, "a.rb", edited)
+			updateWithoutDirtyPaths(t, db, root)
+			writeTestFile(t, root, "a.rb", original)
+			assertUpdateMatchesRebuild(t, db, root)
+		})
+	}
+}
+
+func TestUpdateTreatsCandidatePathsLiterally(t *testing.T) {
+	requireUpdateTools(t)
+	if runtime.GOOS == "windows" {
+		t.Skip("file names contain characters reserved on Windows")
+	}
+	for _, name := range []string{":foo.rb", ":(top)foo.rb", "[a].rb"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			original := "def original; end\n"
+			writeTestFile(t, root, name, original)
+			writeTestFile(t, root, "other.rb", original)
+			runGit(t, root, "init")
+			commitTestRepo(t, root, "initial")
+			db := filepath.Join(t.TempDir(), "index.sqlite")
+			captureRunOutput(t, []string{"rebuild", "--db", db, root})
+			for _, contents := range []string{"def edited; end\n", original} {
+				writeTestFile(t, root, name, contents)
+				assertUpdateMatchesRebuild(t, db, root)
+				assertSQLiteValue(t, db, "select count(*) from files;", "2")
+			}
+		})
+	}
+}
+
 func TestUpdateFollowsDirtyWorkTree(t *testing.T) {
 	requireUpdateTools(t)
 	root := t.TempDir()
@@ -84,7 +175,7 @@ func TestUpdateFollowsDirtyWorkTree(t *testing.T) {
 	writeTestFile(t, root, "a.rb", "class A\n  def dirty = other(1)\nend\n")
 	writeTestFile(t, root, "b.rs", "fn dirty_b() {}\n")
 	assertUpdateMatchesRebuild(t, db, root)
-	assertMetaValue(t, db, "vcs_dirty_paths", `["a.rb","b.rs"]`)
+	assertDirtyPaths(t, db, "a.rb", "b.rs")
 
 	// The reverted file is no longer dirty in Git, but the index still has its
 	// dirty contents.
@@ -97,7 +188,7 @@ func TestUpdateFollowsDirtyWorkTree(t *testing.T) {
 	writeTestFile(t, root, "b.rs", original["b.rs"])
 	writeTestFile(t, root, "c.go", original["c.go"])
 	assertUpdateMatchesRebuild(t, db, root)
-	assertMetaValue(t, db, "vcs_dirty_paths", "[]")
+	assertDirtyPaths(t, db)
 }
 
 func TestUpdateCandidatesAfterDirtyIndex(t *testing.T) {
@@ -108,6 +199,9 @@ func TestUpdateCandidatesAfterDirtyIndex(t *testing.T) {
 	runGit(t, root, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-m", "initial")
 	existing := map[string]indexedFileState{"a.go": {}}
 	head := runGitOutput(t, root, "rev-parse", "HEAD")
+	recorded := func(dirty, hash string) string {
+		return fmt.Sprintf(`{"revision":%q,"dirty":%q,"dirty_hash":%q,"paths":["a.go"]}`, head, dirty, hash)
+	}
 
 	tests := []struct {
 		name  string
@@ -115,7 +209,12 @@ func TestUpdateCandidatesAfterDirtyIndex(t *testing.T) {
 		want  map[string]bool
 		known bool
 	}{
-		{"recorded paths", map[string]string{"vcs_dirty": "1", "vcs_dirty_paths": `["a.go"]`}, map[string]bool{"a.go": true}, true},
+		{"recorded paths", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": recorded("1", "h")}, map[string]bool{"a.go": true}, true},
+		{"different hash", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "new", "vcs_dirty_paths": recorded("1", "h")}, nil, false},
+		{"different dirty state", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": recorded("0", "h")}, nil, false},
+		{"different revision", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": `{"revision":"other","dirty":"1","dirty_hash":"h","paths":["a.go"]}`}, nil, false},
+		{"path list without state", map[string]string{"vcs_dirty": "0", "vcs_dirty_paths": `["a.go"]`}, nil, false},
+		{"state without hash", map[string]string{"vcs_dirty": "1", "vcs_dirty_paths": recorded("1", "")}, nil, false},
 		{"unknown paths", map[string]string{"vcs_dirty": "0", "vcs_dirty_paths": unknownDirtyPaths}, nil, false},
 		{"older dirty index", map[string]string{"vcs_dirty": "1"}, nil, false},
 		{"older clean index", map[string]string{"vcs_dirty": "0"}, map[string]bool{}, true},

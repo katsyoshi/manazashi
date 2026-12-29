@@ -44,21 +44,36 @@ func currentVCSMeta(root string, scannedDirty []string) []metaPair {
 			metaPair{"vcs_branch", status.ref},
 		)
 	}
+	indexedHash := ""
 	if status.dirty != "" {
 		pairs = append(pairs, metaPair{"vcs_dirty", status.dirty})
 		if dirtyHash, ok, err := currentDirtyHash(root); err == nil && ok && dirtyHash != "" {
+			indexedHash = dirtyHash
 			pairs = append(pairs, metaPair{"vcs_dirty_hash", dirtyHash})
 		}
 	}
-	pairs = append(pairs, metaPair{"vcs_dirty_paths", encodeDirtyPaths(root, scannedDirty)})
+	pairs = append(pairs, metaPair{"vcs_dirty_paths", encodeDirtyPaths(root, status, indexedHash, scannedDirty)})
 	return pairs
 }
 
-// unknownDirtyPaths replaces any previous list and is deliberately not JSON, so
-// the next update falls back to checking every tracked file.
+// dirtyPathsRecord is stored as vcs_dirty_paths. Versions that do not know the
+// key leave it unchanged when they update an index, so it carries the state it
+// describes and is ignored once the other metadata has moved on.
+type dirtyPathsRecord struct {
+	Revision  string   `json:"revision"`
+	Dirty     string   `json:"dirty"`
+	DirtyHash string   `json:"dirty_hash"`
+	Paths     []string `json:"paths"`
+}
+
+// unknownDirtyPaths replaces any previous record and is deliberately not JSON,
+// so the next update falls back to checking every tracked file.
 const unknownDirtyPaths = "unknown"
 
-func encodeDirtyPaths(root string, scannedDirty []string) string {
+func encodeDirtyPaths(root string, status vcsStatus, dirtyHash string, scannedDirty []string) string {
+	if status.revision == "" || dirtyHash == "" {
+		return unknownDirtyPaths
+	}
 	dirty, err := dirtyCandidatePaths(root)
 	if err != nil {
 		return unknownDirtyPaths
@@ -66,16 +81,19 @@ func encodeDirtyPaths(root string, scannedDirty []string) string {
 	for _, path := range scannedDirty {
 		dirty[path] = true
 	}
-	paths := make([]string, 0, len(dirty))
+	record := dirtyPathsRecord{
+		Revision: status.revision, Dirty: status.dirty, DirtyHash: dirtyHash,
+		Paths: make([]string, 0, len(dirty)),
+	}
 	for path := range dirty {
 		// JSON would silently rewrite a path that is not valid UTF-8.
 		if !utf8.ValidString(path) {
 			return unknownDirtyPaths
 		}
-		paths = append(paths, path)
+		record.Paths = append(record.Paths, path)
 	}
-	sort.Strings(paths)
-	data, err := json.Marshal(paths)
+	sort.Strings(record.Paths)
+	data, err := json.Marshal(record)
 	if err != nil {
 		return unknownDirtyPaths
 	}
@@ -83,17 +101,24 @@ func encodeDirtyPaths(root string, scannedDirty []string) string {
 }
 
 // indexedDirtyPaths returns paths whose indexed contents may differ from the
-// indexed revision. It reports false when the index does not record them.
+// indexed revision. It reports false when the index does not record them for
+// its current state.
 func indexedDirtyPaths(meta map[string]string) ([]string, bool) {
 	value, ok := meta["vcs_dirty_paths"]
 	if !ok {
 		return nil, meta["vcs_dirty"] == boolText(false)
 	}
-	var paths []string
-	if err := json.Unmarshal([]byte(value), &paths); err != nil {
+	var record dirtyPathsRecord
+	if err := json.Unmarshal([]byte(value), &record); err != nil {
 		return nil, false
 	}
-	return paths, true
+	if record.DirtyHash == "" ||
+		record.Revision != meta["vcs_revision"] ||
+		record.Dirty != meta["vcs_dirty"] ||
+		record.DirtyHash != meta["vcs_dirty_hash"] {
+		return nil, false
+	}
+	return record.Paths, true
 }
 
 // dirtyPathsBeforeScan is best effort: the list recorded after indexing still
@@ -144,7 +169,9 @@ func walkGitTrackedFileSet(root string, ignored map[string]bool, maxBytes int64,
 	if err := requireGitWorkTree(root); err != nil {
 		return err
 	}
-	args := []string{"-C", root, "ls-files", "-z", "--"}
+	// Candidates are file names, not patterns; "--" alone does not stop Git from
+	// interpreting names such as ":foo.rb".
+	args := []string{"-C", root, "--literal-pathspecs", "ls-files", "-z", "--"}
 	if candidates != nil && len(candidates) == 0 {
 		return nil
 	}
