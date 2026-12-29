@@ -55,7 +55,7 @@ output, and non-goals.
 - [Index lifecycle](DESIGNS/lifecycle.md): initialization, rebuilds, updates, locking,
   compatibility, status, and operation logs
 - [Worktrees and branches](DESIGNS/worktrees-and-branches.md): proposal for
-  moving one index per work tree between branches and sibling worktrees
+  following branch switches and grouping worktree indexes by project
 - [Configuration](DESIGNS/configuration.md): root and database resolution,
   configuration scopes, defaults, and command-line overrides
 - [Storage](DESIGNS/storage.md): storage policy, metadata, optional FTS, and

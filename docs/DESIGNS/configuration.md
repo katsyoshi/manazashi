@@ -77,6 +77,9 @@ The filename uses the first 16 hexadecimal characters of SHA-256 over the
 absolute root path. Moving a checkout therefore selects a different default
 database.
 
+[Worktrees and branches](worktrees-and-branches.md#3-group-default-databases-by-project)
+proposes grouping these files by project.
+
 ## Open Questions
 
 - Whether project configuration needs a `cache_dir` distinct from the exact
