@@ -74,7 +74,8 @@ func assertDirtyPaths(t *testing.T, db string, want ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, known := indexedDirtyPaths(meta)
+	record, known := indexedPathsRecord(meta)
+	got := record.Paths
 	if !known || len(got) != len(want) || len(want) > 0 && !reflect.DeepEqual(got, want) {
 		t.Fatalf("indexed dirty paths = %q, %v, want %q", got, known, want)
 	}
@@ -202,7 +203,7 @@ func TestUpdateCandidatesAfterDirtyIndex(t *testing.T) {
 	existing := map[string]indexedFileState{"a.go": {}}
 	head := runGitOutput(t, root, "rev-parse", "HEAD")
 	recorded := func(dirty, hash string) string {
-		return fmt.Sprintf(`{"revision":%q,"dirty":%q,"dirty_hash":%q,"paths":["a.go"]}`, head, dirty, hash)
+		return fmt.Sprintf(`{"root":%q,"revision":%q,"dirty":%q,"dirty_hash":%q,"paths":["a.go"]}`, root, head, dirty, hash)
 	}
 
 	tests := []struct {
@@ -214,16 +215,17 @@ func TestUpdateCandidatesAfterDirtyIndex(t *testing.T) {
 		{"recorded paths", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": recorded("1", "h")}, map[string]bool{"a.go": true}, true},
 		{"different hash", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "new", "vcs_dirty_paths": recorded("1", "h")}, nil, false},
 		{"different dirty state", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": recorded("0", "h")}, nil, false},
-		{"different revision", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": `{"revision":"other","dirty":"1","dirty_hash":"h","paths":["a.go"]}`}, nil, false},
+		{"different revision", map[string]string{"vcs_dirty": "1", "vcs_dirty_hash": "h", "vcs_dirty_paths": fmt.Sprintf(`{"root":%q,"revision":"other","dirty":"1","dirty_hash":"h","paths":["a.go"]}`, root)}, nil, false},
 		{"path list without state", map[string]string{"vcs_dirty": "0", "vcs_dirty_paths": `["a.go"]`}, nil, false},
 		{"state without hash", map[string]string{"vcs_dirty": "1", "vcs_dirty_paths": recorded("1", "")}, nil, false},
 		{"unknown paths", map[string]string{"vcs_dirty": "0", "vcs_dirty_paths": unknownDirtyPaths}, nil, false},
 		{"older dirty index", map[string]string{"vcs_dirty": "1"}, nil, false},
-		{"older clean index", map[string]string{"vcs_dirty": "0"}, map[string]bool{}, true},
+		{"older clean index", map[string]string{"vcs_dirty": "0"}, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.meta["vcs_revision"] = head
+			tt.meta["root"] = root
 			got, known := updateCandidatePaths(root, existing, tt.meta, beginScan(root))
 			if known != tt.known || !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("candidates = %v, %v, want %v, %v", got, known, tt.want, tt.known)
