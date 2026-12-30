@@ -29,11 +29,15 @@ type scanStart struct {
 	revision string
 	ref      string
 	dirty    []string
+	// prefix is the location of the root within its work tree.
+	prefix      string
+	prefixKnown bool
 }
 
 func beginScan(root string) scanStart {
 	start := scanStart{}
 	start.revision, start.ref = currentHead(root)
+	start.prefix, start.prefixKnown = workTreePrefix(root)
 	// Best effort: the paths recorded after indexing still cover the usual case.
 	if dirty, err := dirtyCandidatePaths(root); err == nil {
 		for path := range dirty {
@@ -46,10 +50,9 @@ func beginScan(root string) scanStart {
 // unknownDirtyHash matches no work tree, so status reports the index as stale.
 const unknownDirtyHash = "unknown"
 
-// currentVCSMeta describes the work tree that was just indexed. Paths that were
-// dirty before the scan are recorded as well, so a file that was reverted while
-// it was being indexed is checked again next time.
-func currentVCSMeta(root string, start scanStart) []metaPair {
+// currentVCSMeta describes the work tree that was just indexed. contents is nil
+// when nothing was indexed, as for init.
+func currentVCSMeta(root string, start scanStart, contents *indexedContents) []metaPair {
 	status, ok := currentVCSStatus(root)
 	if !ok {
 		return nil
@@ -60,42 +63,74 @@ func currentVCSMeta(root string, start scanStart) []metaPair {
 			dirtyHash = hash
 		}
 	}
-	indexed := vcsStatus{kind: status.kind, revision: start.revision, ref: start.ref, dirty: status.dirty}
-	dirtyPaths := encodeDirtyPaths(root, indexed, dirtyHash, start.dirty)
+	record := dirtyPathsRecord{Root: root, Prefix: start.prefix, Revision: start.revision}
+	dirtyPaths, pathsKnown := map[string]bool{}, false
+	if dirty, err := dirtyCandidatePaths(root); err == nil {
+		dirtyPaths, pathsKnown = dirty, start.prefixKnown
+	}
+	// A file that was reverted while it was being indexed is clean by now.
+	for _, path := range start.dirty {
+		dirtyPaths[path] = true
+	}
+	matches := true
+	if contents != nil {
+		// Compare after hashing the work tree. The hash then cannot describe an
+		// edit that this comparison did not see.
+		changed, err := contents.changedPaths(root, dirtyPaths)
+		if err != nil {
+			pathsKnown = false
+		}
+		for _, path := range changed {
+			dirtyPaths[path] = true
+		}
+		matches = err == nil && len(changed) == 0
+	}
 	// Read HEAD last so the values above are covered by the comparison.
 	if revision, _ := currentHead(root); revision != start.revision {
-		// Files may come from either revision. Record the index as dirty, which
-		// also makes older versions check every tracked file.
-		indexed.dirty = boolText(true)
-		dirtyHash = unknownDirtyHash
-		dirtyPaths = unknownDirtyPaths
+		// Files may come from either revision.
+		matches, pathsKnown = false, false
 	}
-	pairs := []metaPair{{"vcs_kind", indexed.kind}}
-	if indexed.revision != "" {
+	dirty := status.dirty
+	if !matches {
+		// Recording the index as dirty also makes versions without
+		// vcs_dirty_paths check every tracked file.
+		dirty, dirtyHash = boolText(true), unknownDirtyHash
+	}
+	record.Dirty, record.DirtyHash = dirty, dirtyHash
+	encodedPaths := unknownDirtyPaths
+	if pathsKnown {
+		encodedPaths = record.encode(dirtyPaths)
+	}
+	pairs := []metaPair{{"vcs_kind", status.kind}}
+	if start.revision != "" {
 		pairs = append(pairs,
-			metaPair{"vcs_revision", indexed.revision},
-			metaPair{"vcs_head", indexed.revision},
+			metaPair{"vcs_revision", start.revision},
+			metaPair{"vcs_head", start.revision},
 		)
 	}
-	if indexed.ref != "" {
+	if start.ref != "" {
 		pairs = append(pairs,
-			metaPair{"vcs_ref", indexed.ref},
-			metaPair{"vcs_branch", indexed.ref},
+			metaPair{"vcs_ref", start.ref},
+			metaPair{"vcs_branch", start.ref},
 		)
 	}
-	if indexed.dirty != "" {
-		pairs = append(pairs, metaPair{"vcs_dirty", indexed.dirty})
+	if dirty != "" {
+		pairs = append(pairs, metaPair{"vcs_dirty", dirty})
 		if dirtyHash != "" {
 			pairs = append(pairs, metaPair{"vcs_dirty_hash", dirtyHash})
 		}
 	}
-	return append(pairs, metaPair{"vcs_dirty_paths", dirtyPaths})
+	return append(pairs, metaPair{"vcs_dirty_paths", encodedPaths})
 }
 
 // dirtyPathsRecord is stored as vcs_dirty_paths. Versions that do not know the
 // key leave it unchanged when they update an index, so it carries the state it
 // describes and is ignored once the other metadata has moved on.
 type dirtyPathsRecord struct {
+	Root string `json:"root"`
+	// Prefix is the location of Root within its work tree. A revision diff can
+	// only update an index that covers the same part of the repository.
+	Prefix    string   `json:"prefix"`
 	Revision  string   `json:"revision"`
 	Dirty     string   `json:"dirty"`
 	DirtyHash string   `json:"dirty_hash"`
@@ -106,55 +141,44 @@ type dirtyPathsRecord struct {
 // so the next update falls back to checking every tracked file.
 const unknownDirtyPaths = "unknown"
 
-func encodeDirtyPaths(root string, status vcsStatus, dirtyHash string, scannedDirty []string) string {
-	if status.revision == "" || dirtyHash == "" {
+func (r dirtyPathsRecord) encode(paths map[string]bool) string {
+	if r.Revision == "" || r.DirtyHash == "" {
 		return unknownDirtyPaths
 	}
-	dirty, err := dirtyCandidatePaths(root)
-	if err != nil {
-		return unknownDirtyPaths
+	r.Paths = make([]string, 0, len(paths))
+	for path := range paths {
+		r.Paths = append(r.Paths, path)
 	}
-	for _, path := range scannedDirty {
-		dirty[path] = true
-	}
-	record := dirtyPathsRecord{
-		Revision: status.revision, Dirty: status.dirty, DirtyHash: dirtyHash,
-		Paths: make([]string, 0, len(dirty)),
-	}
-	for path := range dirty {
-		// JSON would silently rewrite a path that is not valid UTF-8.
+	sort.Strings(r.Paths)
+	// JSON would silently rewrite a path that is not valid UTF-8.
+	for _, path := range append([]string{r.Root, r.Prefix}, r.Paths...) {
 		if !utf8.ValidString(path) {
 			return unknownDirtyPaths
 		}
-		record.Paths = append(record.Paths, path)
 	}
-	sort.Strings(record.Paths)
-	data, err := json.Marshal(record)
+	data, err := json.Marshal(r)
 	if err != nil {
 		return unknownDirtyPaths
 	}
 	return string(data)
 }
 
-// indexedDirtyPaths returns paths whose indexed contents may differ from the
-// indexed revision. It reports false when the index does not record them for
-// its current state.
-func indexedDirtyPaths(meta map[string]string) ([]string, bool) {
-	value, ok := meta["vcs_dirty_paths"]
-	if !ok {
-		return nil, meta["vcs_dirty"] == boolText(false)
-	}
+// indexedPathsRecord returns the record when it describes the indexed state.
+// Records without a root come from versions that could keep rows of another
+// subdirectory after update --adopt, so they are not trusted.
+func indexedPathsRecord(meta map[string]string) (dirtyPathsRecord, bool) {
 	var record dirtyPathsRecord
-	if err := json.Unmarshal([]byte(value), &record); err != nil {
-		return nil, false
+	if err := json.Unmarshal([]byte(meta["vcs_dirty_paths"]), &record); err != nil {
+		return dirtyPathsRecord{}, false
 	}
-	if record.DirtyHash == "" ||
+	if record.Root == "" || record.DirtyHash == "" ||
+		record.Root != meta["root"] ||
 		record.Revision != meta["vcs_revision"] ||
 		record.Dirty != meta["vcs_dirty"] ||
 		record.DirtyHash != meta["vcs_dirty_hash"] {
-		return nil, false
+		return dirtyPathsRecord{}, false
 	}
-	return record.Paths, true
+	return record, true
 }
 
 // currentHead returns the revision and branch. Either is empty when it does not
@@ -167,6 +191,17 @@ func currentHead(root string) (revision, ref string) {
 		ref = out
 	}
 	return revision, ref
+}
+
+// workTreePrefix returns the path of root relative to its work tree, with a
+// trailing slash, or an empty string for the top directory.
+func workTreePrefix(root string) (string, bool) {
+	out, err := exec.Command("git", "-C", root, "rev-parse", "--show-prefix").Output()
+	if err != nil {
+		return "", false
+	}
+	// Spaces can be part of a directory name.
+	return strings.TrimSuffix(string(out), "\n"), true
 }
 
 func currentVCSStatus(root string) (vcsStatus, bool) {
@@ -254,12 +289,12 @@ func updateCandidatePaths(root string, existing map[string]indexedFileState, met
 	if len(existing) == 0 || meta["vcs_revision"] == "" || start.revision == "" {
 		return nil, false
 	}
-	indexedDirty, ok := indexedDirtyPaths(meta)
-	if !ok {
+	record, ok := indexedPathsRecord(meta)
+	if !ok || !start.prefixKnown || record.Prefix != start.prefix {
 		return nil, false
 	}
 	candidates := map[string]bool{}
-	for _, path := range indexedDirty {
+	for _, path := range record.Paths {
 		candidates[path] = true
 	}
 	if start.revision != meta["vcs_revision"] {

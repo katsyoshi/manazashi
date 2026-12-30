@@ -20,16 +20,28 @@ represented as deletion plus addition.
 the indexed and current revisions, paths dirty now, and paths dirty when the
 index was last written (`vcs_dirty_paths` in `meta`). The last group is needed
 because a reverted file is clean in Git while the index still holds its dirty
-contents. The list also records the revision, dirty state, and dirty hash it
-describes, because an older version can update the index without refreshing the
-list. When the list is missing, unusable, or does not match the other metadata,
-`update` compares the content hash of every tracked file instead.
+contents. The list also records the root, revision, dirty state, and dirty hash
+it describes, because an older version can update the index without refreshing
+the list. When the list is missing, unusable, or does not match the other
+metadata, `update` compares the content hash of every tracked file instead.
+
+The list also records the location of the root within its work tree, as reported
+by `git rev-parse --show-prefix`. A revision diff cannot tell which files an
+index of another subdirectory lacks, so adopting such an index also checks every
+tracked file. Sibling worktrees with the same relative root stay incremental.
 
 Metadata describes the revision read before scanning. If HEAD moved by the time
 indexing finishes, files may come from either revision. The index is then
 recorded as dirty with an unknown dirty hash, so `status` reports it as stale
 and the next `update` checks every tracked file. A HEAD that moves away and
-returns to the same revision within one operation is not detected.
+returns to the same revision within one operation is not detected by itself.
+
+Files can also change while HEAD stays in place. After hashing the work tree,
+`rebuild` and `update` compare the indexed contents with the current contents of
+dirty files and of files modified since they were read. If any differ, the index
+is recorded as dirty with an unknown dirty hash, and the next `update` checks
+those files. Modification is detected from size, modification time, and file
+identity. An edit that is reverted without changing them is not detected.
 
 ## Update compatibility
 

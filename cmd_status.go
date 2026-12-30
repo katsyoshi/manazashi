@@ -388,6 +388,11 @@ func currentIndexStale(root string, meta map[string]string, status vcsStatus, in
 	if status.revision != indexedHead {
 		return true, true, nil
 	}
+	if record, ok := indexedPathsRecord(meta); ok {
+		if prefix, known := workTreePrefix(root); known && prefix != record.Prefix {
+			return true, true, nil
+		}
+	}
 	if status.dirty != boolText(true) {
 		// A clean work tree no longer matches contents indexed while dirty.
 		return meta["vcs_dirty"] == boolText(true), true, nil

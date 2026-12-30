@@ -404,6 +404,7 @@ func runRebuild(args []string) (resultErr error) {
 	fts := hasFTS5()
 	ignored := cloneIgnored(options.extraIgnored)
 	start := beginScan(root)
+	contents := newIndexedContents(options.config(), nil)
 	writer, wait, err := sqliteWriter(tmpDB)
 	if err != nil {
 		return err
@@ -423,12 +424,16 @@ func runRebuild(args []string) (resultErr error) {
 	nextFileID := 1
 	nextSymbolID := 1
 	walk := func(fn func(string, fs.FileInfo) error) error {
-		return walkGitTrackedFiles(root, ignored, options.maxBytes, fn)
+		return walkGitTrackedFiles(root, ignored, options.maxBytes, func(path string, info fs.FileInfo) error {
+			contents.scanned[path] = info
+			return fn(path, info)
+		})
 	}
 	err = scanOrdered(root, options.config(), walk, func(index fileIndex, err error) error {
 		if err != nil {
 			return nil
 		}
+		contents.hashes[index.path] = index.contentHash
 		writeFileIndexInsertSQL(writer, index, fts, nextFileID, &nextSymbolID)
 		if index.indexStatus == indexStatusIndexed {
 			fileCount++
@@ -452,7 +457,7 @@ func runRebuild(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	writeOperationMetaSQL(writer, root, "rebuild", fts, options.config(), start)
+	writeOperationMetaSQL(writer, root, "rebuild", fts, options.config(), start, contents)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
@@ -539,6 +544,7 @@ func runUpdate(args []string) (resultErr error) {
 		return err
 	}
 	start := beginScan(root)
+	contents := newIndexedContents(options.config(), existing)
 	candidates, candidateOnly := updateCandidatePaths(root, existing, meta, start)
 	ignored := cloneIgnored(options.extraIgnored)
 	// Decide what changed from content hashes alone, so unchanged files are
@@ -551,6 +557,7 @@ func runUpdate(args []string) (resultErr error) {
 	var stalePaths []string
 	seen := map[string]bool{}
 	err = walkGitTrackedFileSet(root, ignored, options.maxBytes, candidates, func(path string, info fs.FileInfo) error {
+		contents.scanned[path] = info
 		source, err := readSourceFile(root, path, options.config())
 		if err != nil {
 			return nil
@@ -578,6 +585,9 @@ func runUpdate(args []string) (resultErr error) {
 		if state.indexStatus == indexStatusIndexed {
 			deleted++
 		}
+	}
+	for _, path := range stalePaths {
+		delete(contents.hashes, path)
 	}
 	writer, wait, err := sqliteWriter(db)
 	if err != nil {
@@ -631,6 +641,7 @@ func runUpdate(args []string) (resultErr error) {
 		case oldIndexed && !newIndexed:
 			deleted++
 		}
+		contents.hashes[index.path] = index.contentHash
 		writeFileIndexInsertSQL(writer, index, fts, 0, nil)
 		if newIndexed {
 			symbolCount += len(index.symbols)
@@ -648,7 +659,7 @@ func runUpdate(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	writeOperationMetaSQL(writer, root, "update", fts, options.config(), start)
+	writeOperationMetaSQL(writer, root, "update", fts, options.config(), start, contents)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
@@ -866,7 +877,7 @@ func createEmptyIndexDB(db, root, operation string, fts bool, config buildConfig
 		}
 	}()
 	writeSchema(writer, fts)
-	writeOperationMetaSQL(writer, root, operation, fts, config, beginScan(root))
+	writeOperationMetaSQL(writer, root, operation, fts, config, beginScan(root), nil)
 	writeSQL(writer, "commit;\n")
 	if err := writer.Close(); err != nil {
 		return err
