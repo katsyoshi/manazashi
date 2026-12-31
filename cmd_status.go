@@ -231,10 +231,7 @@ func collectCurrentStatus(root string, meta map[string]string) (*currentStatusRe
 	if status.revision == "" && status.dirty == "" {
 		return result, nil
 	}
-	indexedHead := meta["vcs_head"]
-	if indexedHead == "" {
-		indexedHead = meta["vcs_revision"]
-	}
+	indexedHead := indexedRevision(meta)
 	if indexedHead == "" {
 		result.staleReported = true
 		return result, nil
@@ -408,4 +405,49 @@ func currentIndexStale(root string, meta map[string]string, status vcsStatus, in
 		return false, false, nil
 	}
 	return currentHash != meta["vcs_dirty_hash"], true, nil
+}
+
+func indexedRevision(meta map[string]string) string {
+	if head := meta["vcs_head"]; head != "" {
+		return head
+	}
+	return meta["vcs_revision"]
+}
+
+// warnIfHeadChanged tells a query's caller that the index describes another
+// revision. It compares revisions only, because finding uncommitted changes
+// needs a scan of the work tree. It runs after the query: a failed command must
+// leave stderr to its error, which is a single document in JSON format.
+func warnIfHeadChanged(db, root string, queryErr *error) {
+	if *queryErr != nil {
+		return
+	}
+	// The lock notice already covers an index that is being refreshed.
+	if _, locked, err := readActiveIndexLock(db); err != nil || locked {
+		return
+	}
+	meta, err := loadMeta(db)
+	if err != nil {
+		return
+	}
+	if root == "" {
+		root = meta["root"]
+	}
+	indexed := indexedRevision(meta)
+	if root == "" || indexed == "" {
+		return
+	}
+	current, err := gitOutput(root, "rev-parse", "--verify", "HEAD")
+	if err != nil || current == indexed {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "warning: index may be outdated: built at %s, HEAD is %s; run update to refresh it\n",
+		shortRevision(indexed), shortRevision(current))
+}
+
+func shortRevision(revision string) string {
+	if len(revision) > 12 {
+		return revision[:12]
+	}
+	return revision
 }

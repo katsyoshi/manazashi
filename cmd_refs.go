@@ -69,7 +69,7 @@ type refsRawCandidate struct {
 	Text     string  `json:"text"`
 }
 
-func cmdRefs(args []string) error {
+func cmdRefs(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("refs", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -99,10 +99,11 @@ func cmdRefs(args []string) error {
 	if *calls && *ignoreCase {
 		return errors.New("--calls requires exact names and cannot be combined with --ignore-case")
 	}
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	name := fs.Arg(0)
 	normalizedKinds := sortStringsUnique([]string(kinds))
 	var result refsJSONResult

@@ -48,7 +48,7 @@ type impactScope struct {
 	Kind string `json:"kind"`
 }
 
-func cmdImpact(args []string) error {
+func cmdImpact(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("impact", flag.ContinueOnError)
 	root := fs.String("root", "", "repository root")
 	db := fs.String("db", "", "database path")
@@ -68,10 +68,11 @@ func cmdImpact(args []string) error {
 	if err != nil {
 		return err
 	}
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	var refs refsJSONResult
 	if *calls {
 		refs, err = loadCallResult(dbPath, fs.Arg(0), nil, *lang, *filter, *limit+1)

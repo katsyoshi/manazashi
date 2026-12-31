@@ -67,8 +67,9 @@ builds a fresh index. Never adopt a sibling's DB in place. For a missing
 user-supplied `--db`, request initialization instead. If preparation fails,
 report the error. Use `status` or `logs` for diagnostics.
 
-For empty search results on an existing index, run
-`update --format json "$REPO_ROOT"` once and retry, except for bare filenames.
+For empty search results on an existing index, or when a query warns that the
+index may be outdated, run `update --format json "$REPO_ROOT"` once and retry.
+Do not update for empty results of bare filenames.
 Preserve any explicit `--db`. Rebuild when diagnostics require it. Index
 Git-tracked files only.
 

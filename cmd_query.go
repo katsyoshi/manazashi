@@ -193,7 +193,7 @@ func queryJSONRows[T any](dbPath, sql string) error {
 	return writeJSON(os.Stdout, rows)
 }
 
-func cmdDefs(args []string) error {
+func cmdDefs(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("defs", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -243,10 +243,11 @@ func cmdDefs(args []string) error {
 		query := fs.Arg(0)
 		sql = formatEmbeddedSQL("defs.sql", columns, where, quote(query), quote(query+"%"), *limit)
 	}
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if *locations {
 		return runSQLiteLocations(dbPath, sql)
 	}
@@ -259,7 +260,7 @@ func cmdDefs(args []string) error {
 	return queryJSONRows[defsCompactJSONRow](dbPath, sql)
 }
 
-func cmdOutline(args []string) error {
+func cmdOutline(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("outline", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -285,10 +286,11 @@ func cmdOutline(args []string) error {
 		columns = "symbols.line, symbols.kind, symbols.name"
 	}
 	sql := formatEmbeddedSQL("outline.sql", quote(path), quote("%/"+path), quote(path), columns)
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if *locations {
 		return runSQLiteLocations(dbPath, sql)
 	}
@@ -301,7 +303,7 @@ func cmdOutline(args []string) error {
 	return queryJSONRows[outlineCompactJSONRow](dbPath, sql)
 }
 
-func cmdFiles(args []string) error {
+func cmdFiles(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("files", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -346,10 +348,11 @@ func cmdFiles(args []string) error {
 	// always include the decoding fields.
 	full := *details || *status != "indexed" || *explain
 	sql := formatEmbeddedSQL("files.sql", filesColumns(full), where, *limit)
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if format == outputFormatText {
 		return runSQLitePrint(dbPath, sql)
 	}
@@ -382,7 +385,7 @@ func cmdFiles(args []string) error {
 	return writeJSON(os.Stdout, rows)
 }
 
-func cmdSQL(args []string) error {
+func cmdSQL(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("sql", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -409,10 +412,11 @@ func cmdSQL(args []string) error {
 	if err := validateReadOnlySQL(query); err != nil {
 		return err
 	}
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if format == outputFormatText {
 		return runSQLitePrint(dbPath, query)
 	}
@@ -423,7 +427,7 @@ func cmdSQL(args []string) error {
 	return writeJSON(os.Stdout, rows)
 }
 
-func cmdShow(args []string) error {
+func cmdShow(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("show", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -447,10 +451,11 @@ func cmdShow(args []string) error {
 	}
 	end := *line + *context
 	sql := formatEmbeddedSQL("show.sql", quote(path), quote("%"+path), quote(path), start, end)
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if format == outputFormatText {
 		return runSQLitePrint(dbPath, sql)
 	}
@@ -513,7 +518,7 @@ func resolveIndexedPath(db, requested string) (*filesJSONRawRow, string, error) 
 	return nil, "excluded", nil
 }
 
-func cmdStats(args []string) error {
+func cmdStats(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("stats", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -528,10 +533,11 @@ func cmdStats(args []string) error {
 	if err != nil {
 		return err
 	}
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if format == outputFormatText {
 		return runSQLitePrint(dbPath, mustEmbeddedSQL("stats.sql"))
 	}
@@ -643,7 +649,7 @@ func loadSchemaJSONRows(db string) ([]schemaJSONRow, error) {
 	return rows, nil
 }
 
-func cmdMetrics(args []string) error {
+func cmdMetrics(args []string) (resultErr error) {
 	fs := flag.NewFlagSet("metrics", flag.ExitOnError)
 	root := fs.String("root", "", "repository root for default database path")
 	db := fs.String("db", "", "database path")
@@ -665,10 +671,11 @@ func cmdMetrics(args []string) error {
 		where += " and language = " + quote(*language)
 	}
 	var sql string
-	dbPath, _, err := resolveDB(*db, *root)
+	dbPath, dbRoot, err := resolveDB(*db, *root)
 	if err != nil {
 		return err
 	}
+	defer warnIfHeadChanged(dbPath, dbRoot, &resultErr)
 	if fs.NArg() == 0 {
 		sql = formatEmbeddedSQL("metrics_summary.sql", where, *limit)
 		if format == outputFormatJSON {
