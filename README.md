@@ -247,6 +247,8 @@ mzci status --root /path/to/repo --format json
 
 `status` reports database metadata, current lock state, current Git head/branch/dirty state, and `index_stale`. A dirty work tree is fresh when it matches the dirty snapshot recorded by the last successful index operation.
 
+Queries warn on stderr when the index was built at a different commit than the current HEAD, for example after a branch switch. Run `mzci update` to refresh it. Uncommitted changes do not cause this warning; `status` reports them.
+
 The JSON format is intended for agents and scripts. It emits one object, uses native JSON booleans and numbers, and represents unavailable values as `null`.
 
 It also reports whether `update` can safely proceed, whether `update --adopt` would be required, or whether `rebuild` is required.

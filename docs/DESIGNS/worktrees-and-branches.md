@@ -24,7 +24,8 @@ the branch.
   `update` runs. The README offers optional Git hooks that do this.
 - `update` compares the indexed revision with the current one and refreshes
   changed files in place.
-- `status` reports whether the index is stale. Query commands do not.
+- `status` reports whether the index is stale. Query commands warn when the
+  indexed revision differs from HEAD.
 - `update --adopt` accepts a database from another checkout.
 - The skill's `prepare-index.sh` creates a missing index for a worktree. It
   copies a sibling worktree's database, updates the copy with `--adopt`, and
@@ -97,9 +98,10 @@ separate algorithm.
 
 ### 2. Make staleness visible in queries
 
-When the indexed revision differs from the current HEAD, query commands write a
-warning to stderr that names `update`. Standard output and its JSON contract do
-not change.
+Implemented. When the indexed revision differs from the current HEAD, query
+commands write a warning to stderr that names `update`. Standard output and its
+JSON contract do not change. See
+[Database and lock behavior](cli.md#database-and-lock-behavior).
 
 The check compares revisions only. Detecting uncommitted changes needs a scan
 of the work tree, which belongs in `status`.
@@ -196,7 +198,7 @@ database stores, because both change the schema and require a rebuild.
 - Whether `prepare` is the right name, and whether `update` should instead
   create a missing index itself.
 - When the fallback to the flat path can be removed.
-- Whether the staleness warning should be on by default, and how callers that
-  treat any stderr output as failure should disable it.
+- Whether callers that treat any stderr output as failure need a way to disable
+  the staleness warning, which is always on.
 - Whether `update` should switch to a full rebuild when most files changed.
 - Whether databases of deleted worktrees need a cleanup command.

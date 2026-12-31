@@ -65,6 +65,21 @@ While an index lock is active, queries use the previously completed database
 and warn on stderr. JSON on stdout remains a valid single document. If there is
 no previous database, the query fails.
 
+`defs`, `outline`, `refs`, `impact`, `files`, `show`, `sql`, `stats`, and
+`metrics` also warn on stderr when the indexed revision differs from the current
+HEAD:
+
+```text
+warning: index may be outdated: built at 5943da9a1b2c, HEAD is c89d53f0e1d2; run update to refresh it
+```
+
+The warning is written once, after a successful query, so a failed command still
+writes a single error to stderr. It is omitted when either revision is unknown
+and while an index operation is running. HEAD is read from `--root` when given
+or selected by default, and from the root recorded in the index when only `--db`
+is given. Uncommitted changes do not cause a warning; use `status` to detect
+them. The exit status and stdout do not change.
+
 ## Help as the interface inventory
 
 `mzci help --format json` is the machine-readable inventory of public
