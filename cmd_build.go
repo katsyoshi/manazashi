@@ -101,7 +101,7 @@ func cmdInit(args []string) (resultErr error) {
 		return fmt.Errorf("config already exists: %s; use --force to replace it", configPath)
 	}
 
-	db := defaultDBPath(root)
+	db := existingDefaultDBPath(root)
 	configDB := ""
 	if *dbPath != "" {
 		db, err = resolveProjectDB(root, *dbPath)
@@ -281,6 +281,8 @@ func cmdUpdate(args []string) error {
 }
 
 type buildOptions struct {
+	// flatDB is the previous default path, set when db is the default.
+	flatDB            string
 	root              string
 	db                string
 	maxBytes          int64
@@ -339,16 +341,20 @@ func parseBuildOptions(commandName string, args []string, allowAdopt bool) (buil
 	if !maxBytesSet {
 		*maxBytes = config.build.maxBytes
 	}
-	db := *dbPath
+	db, flatDB := *dbPath, ""
 	if db == "" {
 		db = config.db
 		if db == "" {
 			db = defaultDBPath(root)
+			if flat := flatDBPath(root); flat != db {
+				flatDB = flat
+			}
 		}
 	}
 	return buildOptions{
 		root:              root,
 		db:                db,
+		flatDB:            flatDB,
 		maxBytes:          *maxBytes,
 		extraIgnored:      append(append(repeatedFlag{}, config.build.ignoreDirs...), extraIgnored...),
 		encodingFallbacks: append([]string{}, config.build.encodingFallbacks...),
@@ -378,13 +384,13 @@ func runRebuild(args []string) (resultErr error) {
 	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
 		return err
 	}
-	lock, err := acquireIndexLock(db, "rebuild", root)
+	lock, err := acquireBuildLock(options, "rebuild", recorder)
 	if err != nil {
 		if isIndexLocked(err) {
 			recorder.skip()
-			printLockSkipped(db)
+			printLockSkipped(recorder.db)
 			if options.format == outputFormatJSON {
-				return writeJSON(os.Stdout, skippedFullBuildResult("rebuild", db, root))
+				return writeJSON(os.Stdout, skippedFullBuildResult("rebuild", recorder.db, root))
 			}
 			return nil
 		}
@@ -499,7 +505,7 @@ func runUpdate(args []string) (resultErr error) {
 	db := options.db
 	recorder := beginBuildRun("update", db, root)
 	defer recorder.finish(&resultErr)
-	if !fileExists(db) {
+	if !fileExists(db) && (options.flatDB == "" || !fileExists(options.flatDB)) {
 		if _, locked, err := readActiveIndexLock(db); err != nil {
 			return err
 		} else if locked {
@@ -515,19 +521,22 @@ func runUpdate(args []string) (resultErr error) {
 	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
 		return err
 	}
-	lock, err := acquireIndexLock(db, "update", root)
+	lock, err := acquireBuildLock(options, "update", recorder)
 	if err != nil {
 		if isIndexLocked(err) {
 			recorder.skip()
-			printLockSkipped(db)
+			printLockSkipped(recorder.db)
 			if options.format == outputFormatJSON {
-				return writeJSON(os.Stdout, skippedUpdateResult(db, root))
+				return writeJSON(os.Stdout, skippedUpdateResult(recorder.db, root))
 			}
 			return nil
 		}
 		return err
 	}
 	defer lock.release()
+	if !fileExists(db) {
+		return newIndexNotFoundError(db, "run init or rebuild first, or pass --db")
+	}
 	meta, err := loadMeta(db)
 	if err != nil {
 		return err

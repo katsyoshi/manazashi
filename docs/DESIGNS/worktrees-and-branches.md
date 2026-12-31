@@ -18,8 +18,7 @@ the branch.
 ## Current behavior
 
 - Each work tree has one default database, named after its absolute root path.
-  Databases of all repositories share one flat cache directory, so nothing
-  shows which of them belong to the same repository.
+  Databases of one repository share a directory.
 - After a branch switch, the database keeps the previous contents until
   `update` runs. The README offers optional Git hooks that do this.
 - `update` compares the indexed revision with the current one and refreshes
@@ -109,7 +108,7 @@ unpredictable latency, make them wait for locks, and require write access.
 
 ### 3. Group default databases by project
 
-The default path becomes:
+Implemented. The default path is:
 
 ```text
 <cache-dir>/<project-hash>/<root-hash>.sqlite
@@ -145,7 +144,12 @@ The previous flat path is a fallback for databases created by earlier versions:
 3. `update` and `rebuild` hold the locks of both paths, move the existing
    database and its operation log to the new path, and then continue. The move
    is a rename within the cache directory, so it does not copy the database.
-   A database is moved only if its recorded root matches the current root.
+   A database is moved only if its recorded root matches the current root and
+   no SQLite sidecar shows that another program is using it.
+
+`path` prints the database that queries would read, which is the flat path until
+the database is moved. `init` leaves a database at the flat path in place. If an
+earlier version is updating the flat database, `update` and `rebuild` skip.
 
 An earlier version does not know the new path. After a move, it reports a
 missing index, or creates another one at the flat path. The new path always

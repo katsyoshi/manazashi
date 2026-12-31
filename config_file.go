@@ -181,5 +181,5 @@ func resolveDB(db, rootOption string) (string, string, error) {
 	if config.db != "" {
 		return config.db, root, nil
 	}
-	return defaultDBPath(root), root, nil
+	return existingDefaultDBPath(root), root, nil
 }

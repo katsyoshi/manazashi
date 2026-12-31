@@ -20,13 +20,15 @@ mzci path [--format text|json] [ROOT]
 ## Resolution
 
 The command loads effective configuration for the resolved root. A project
-`db` value wins; otherwise it prints the root-keyed cache path described in
-[configuration design](../DESIGNS/configuration.md).
+`db` value wins; otherwise it prints the default cache path described in
+[configuration design](../DESIGNS/configuration.md). If only an index created by
+an earlier version exists, it prints the path of that index until `update` or
+`rebuild` moves it.
 
 Text prints the path followed by a newline. JSON returns:
 
 ```json
-{"path": "/cache/manazashi/0123456789abcdef.sqlite"}
+{"path": "/cache/manazashi/89abcdef01234567/0123456789abcdef.sqlite"}
 ```
 
 The command rejects more than one root, an invalid directory, invalid

@@ -2,8 +2,6 @@ package manazashi
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,11 +19,6 @@ const schemaVersion = "5"
 const contentHashAlgorithm = "sha256"
 const fileSource = "git-tracked"
 
-func defaultDBPath(root string) string {
-	sum := sha256.Sum256([]byte(root))
-	return filepath.Join(defaultCacheDir(), hex.EncodeToString(sum[:])[:16]+".sqlite")
-}
-
 func defaultCacheDir() string {
 	if dir := os.Getenv("MANAZASHI_CACHE_DIR"); dir != "" {
 		return dir
@@ -38,6 +31,8 @@ func defaultCacheDir() string {
 	}
 	return filepath.Join(os.TempDir(), "manazashi")
 }
+
+var dbSidecarSuffixes = []string{"-wal", "-shm", "-journal"}
 
 func createTempDBPath(db string) (string, error) {
 	file, err := os.CreateTemp(filepath.Dir(db), "."+filepath.Base(db)+".*.tmp")
@@ -74,7 +69,7 @@ func removeDBFiles(db string) error {
 }
 
 func removeDBSidecars(db string) error {
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+	for _, suffix := range dbSidecarSuffixes {
 		if err := os.Remove(db + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
