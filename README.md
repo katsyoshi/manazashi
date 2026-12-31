@@ -400,7 +400,13 @@ mzci stats --root /path/to/repo --format json
 
 The JSON format emits one object with native counts and booleans. Unavailable metadata fields are `null`.
 
-The default database is stored under `MANAZASHI_CACHE_DIR` when set. Otherwise it uses `$XDG_CACHE_HOME/manazashi` or `~/.cache/manazashi`, keyed by the absolute repository path. Use `--db` to provide an explicit database path.
+The default database is stored under `MANAZASHI_CACHE_DIR` when set. Otherwise it uses `$XDG_CACHE_HOME/manazashi` or `~/.cache/manazashi`. Databases are grouped by repository, so worktrees of one repository share a directory and each has its own file:
+
+```text
+<cache-dir>/<project-hash>/<root-hash>.sqlite
+```
+
+Earlier versions stored every database directly in the cache directory. Queries still find such a database, and the next `update` or `rebuild` moves it with its operation log. Earlier versions do not find it afterwards, so update every copy of `mzci` that uses the same cache. Use `--db` to provide an explicit database path.
 
 Configuration is selected by taking the first existing file in this order:
 

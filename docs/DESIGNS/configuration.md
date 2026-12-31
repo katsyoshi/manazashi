@@ -68,17 +68,19 @@ database. An explicit `--db` bypasses root/config database selection.
 
 When neither CLI nor project configuration selects a database, the path is:
 
-1. `$MANAZASHI_CACHE_DIR/<root-hash>.sqlite`
-2. `$XDG_CACHE_HOME/manazashi/<root-hash>.sqlite`
-3. `~/.cache/manazashi/<root-hash>.sqlite`
+1. `$MANAZASHI_CACHE_DIR/<project-hash>/<root-hash>.sqlite`
+2. `$XDG_CACHE_HOME/manazashi/<project-hash>/<root-hash>.sqlite`
+3. `~/.cache/manazashi/<project-hash>/<root-hash>.sqlite`
 4. the platform temporary directory as a final fallback
 
-The filename uses the first 16 hexadecimal characters of SHA-256 over the
-absolute root path. Moving a checkout therefore selects a different default
-database.
+Each hash is the first 16 hexadecimal characters of SHA-256 over an absolute
+path: the root for the filename, and the Git common directory for the project.
+Moving a checkout therefore selects a different default database. A root
+outside Git omits the project directory.
 
-[Worktrees and branches](worktrees-and-branches.md#3-group-default-databases-by-project)
-proposes grouping these files by project.
+Databases created by earlier versions at `<cache-dir>/<root-hash>.sqlite` are
+still found. See
+[Worktrees and branches](worktrees-and-branches.md#3-group-default-databases-by-project).
 
 ## Open Questions
 

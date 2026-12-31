@@ -36,6 +36,17 @@ cp "$target" feature.sqlite
 [[ $("$prepare" "$other") == existing ]]
 cmp feature.sqlite "$target"
 
+# Indexes at the flat path of earlier versions are found without moving them.
+flat="$MANAZASHI_CACHE_DIR/$(basename "$base")"
+[[ $(dirname "$base") == $(dirname "$target") ]]
+[[ $base != "$flat" ]]
+mv "$base" "$flat"
+rm "$target"
+[[ $("$prepare" "$main") == existing ]]
+[[ $("$prepare" "$other") == adopted ]]
+[[ -f $target && ! -e $base ]]
+cmp original.sqlite "$flat"
+
 # Incompatible settings force a fresh build at the project-configured path.
 third="$tmp/third"
 git -C "$main" worktree add -q --detach "$third"
@@ -51,7 +62,7 @@ export MANAZASHI_CACHE_DIR=.cache
 pid=$!
 "$prepare" "$main" >second
 wait "$pid"
-[[ $(sqlite3 "$main"/.cache/*.sqlite 'pragma integrity_check') == ok ]]
+[[ $(sqlite3 "$main"/.cache/*/*.sqlite 'pragma integrity_check') == ok ]]
 [[ $(sort first second) == $'existing\nrebuilt' ]]
 [[ -z $(find "$main/.cache" -name '.mzci-prepare.*') ]]
 echo PASS
