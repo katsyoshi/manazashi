@@ -151,6 +151,10 @@ The previous flat path is a fallback for databases created by earlier versions:
 the database is moved. `init` leaves a database at the flat path in place. If an
 earlier version is updating the flat database, `update` and `rebuild` skip.
 
+If another `update` or `rebuild` is skipped during the move, it can create the
+new operation log first. The previous log then stays at the flat path, because
+logs are not merged.
+
 An earlier version does not know the new path. After a move, it reports a
 missing index, or creates another one at the flat path. The new path always
 wins, so such a leftover is ignored but takes up space.
